@@ -1,0 +1,349 @@
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Tdmu.Advisor.Api.Features.Conversations;
+using Tdmu.Advisor.Api.Features.Live;
+using Tdmu.Advisor.Api.Infrastructure;
+using Tdmu.Advisor.Api.Infrastructure.Gemini;
+using Tdmu.Advisor.Api.Infrastructure.Gemini.Live;
+using Tdmu.Advisor.Tests.Infrastructure;
+
+namespace Tdmu.Advisor.Tests;
+
+[Collection("api")]
+public class LiveSessionRunnerTests(ApiFactory f)
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+
+    /// <summary>Một khung server gửi: <see cref="Json"/> cho khung chữ, <see cref="Binary"/> cho audio, <see cref="Close"/> khi đóng.</summary>
+    private record Frame(JsonObject? Json, byte[]? Binary, WebSocketCloseStatus? Close)
+    {
+        public string? Type => (string?)Json?["type"];
+    }
+
+    private async Task<(WebSocket Ws, Guid ConversationId, FakeLiveSession Session)> StartAsync()
+    {
+        await KbSeed.SeedReleaseAsync(f);
+        var client = f.Server.CreateWebSocketClient();
+        WebSocket ws;
+        using (var cts = new CancellationTokenSource(Wait))
+            ws = await client.ConnectAsync(new Uri("ws://localhost/ws/live"), cts.Token);
+        await SendJsonAsync(ws, new JsonObject { ["type"] = "start", ["consent"] = true });
+        var ready = await ReceiveAsync(ws);
+        Assert.Equal("ready", ready.Type);
+        return (ws, Guid.Parse((string)ready.Json!["conversationId"]!), f.Live.Last);
+    }
+
+    private static async Task SendJsonAsync(WebSocket ws, JsonObject o)
+    {
+        using var cts = new CancellationTokenSource(Wait);
+        await ws.SendAsync(Encoding.UTF8.GetBytes(o.ToJsonString()), WebSocketMessageType.Text, true, cts.Token);
+    }
+
+    private static async Task<Frame> ReceiveAsync(WebSocket ws)
+    {
+        using var cts = new CancellationTokenSource(Wait);
+        using var ms = new MemoryStream();
+        var buf = new byte[16 * 1024];
+        while (true)
+        {
+            var r = await ws.ReceiveAsync(buf, cts.Token);
+            if (r.MessageType == WebSocketMessageType.Close) return new Frame(null, null, r.CloseStatus);
+            ms.Write(buf, 0, r.Count);
+            if (!r.EndOfMessage) continue;
+            return r.MessageType == WebSocketMessageType.Text
+                ? new Frame((JsonObject)JsonNode.Parse(ms.ToArray())!, null, null)
+                : new Frame(null, ms.ToArray(), null);
+        }
+    }
+
+    /// <summary>Đọc các khung tới khi gặp khung chữ <paramref name="type"/> (kể cả khung đó).</summary>
+    private static async Task<List<Frame>> ReceiveUntilAsync(WebSocket ws, string type)
+    {
+        var frames = new List<Frame>();
+        while (true)
+        {
+            var fr = await ReceiveAsync(ws);
+            if (fr.Close is not null) throw new InvalidOperationException($"Socket đóng ({fr.Close}) trước khi nhận {type}");
+            frames.Add(fr);
+            if (fr.Type == type) return frames;
+        }
+    }
+
+    /// <summary>Đọc tới khung đóng (kể cả khung đó).</summary>
+    private static async Task<List<Frame>> ReceiveUntilCloseAsync(WebSocket ws)
+    {
+        var frames = new List<Frame>();
+        while (true)
+        {
+            var fr = await ReceiveAsync(ws);
+            frames.Add(fr);
+            if (fr.Close is not null) return frames;
+        }
+    }
+
+    /// <summary>Gửi stop, chờ đóng 1000 và chờ server dọn xong phiên (trả chỗ), để không lấn sang test sau.</summary>
+    private async Task<List<Frame>> StopAsync(WebSocket ws)
+    {
+        await SendJsonAsync(ws, new JsonObject { ["type"] = "stop" });
+        var frames = await ReceiveUntilCloseAsync(ws);
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, frames[^1].Close);
+        await DrainAsync();
+        return frames;
+    }
+
+    /// <summary>Chờ server trả chỗ và dispose phiên Gemini; endpoint dispose sau khi chốt live_session, nên test sau
+    /// reset DB không đè lên lần chốt đó.</summary>
+    private async Task DrainAsync()
+    {
+        await f.Live.Last.WaitUntilAsync(x => x.Disposed, Wait);
+        var gate = f.Services.GetRequiredService<LiveConcurrencyGate>();
+        var deadline = DateTime.UtcNow + Wait;
+        while (gate.Active != 0)
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("Server chưa trả chỗ phiên Live");
+            await Task.Delay(20);
+        }
+    }
+
+    private async Task<List<Message>> MessagesAsync(Guid conversationId)
+    {
+        using var s = f.Services.CreateScope();
+        return await s.ServiceProvider.GetRequiredService<AdvisorDbContext>().Set<Message>().AsNoTracking()
+            .Where(m => m.ConversationId == conversationId).OrderBy(m => m.TaoLuc).ThenBy(m => m.VaiTro == "assistant")
+            .ToListAsync();
+    }
+
+    private static LiveToolCall DiemChuanCall(string id = "c1") =>
+        new([new LiveFunctionCall(id, "tra_diem_chuan", new JsonObject { ["nganh"] = "Công nghệ thông tin" })]);
+
+    [Fact]
+    public async Task Client_audio_frames_reach_gemini_in_order()
+    {
+        var (ws, _, session) = await StartAsync();
+        for (byte i = 1; i <= 3; i++)
+        {
+            var frame = new byte[1280];
+            frame[0] = i;
+            await ws.SendAsync(frame, WebSocketMessageType.Binary, true, CancellationToken.None);
+        }
+        await session.WaitUntilAsync(x => x.Audio.Count == 3, Wait);
+        Assert.Equal(new byte[] { 1, 2, 3 }, session.Audio.Select(a => a[0]).ToArray());
+        Assert.All(session.Audio, a => Assert.Equal(1280, a.Length));
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Gemini_audio_is_forwarded_as_binary()
+    {
+        var (ws, _, session) = await StartAsync();
+        session.Emit(new LiveAudio([1, 2, 3, 4]));
+        var fr = await ReceiveAsync(ws);
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, fr.Binary);
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Tool_call_runs_registry_and_sends_response_with_id()
+    {
+        var (ws, _, session) = await StartAsync();
+        session.Emit(DiemChuanCall());
+
+        var start = await ReceiveAsync(ws);
+        Assert.Equal("tool_status", start.Type);
+        Assert.Equal("tra_diem_chuan", (string?)start.Json!["name"]);
+        Assert.Equal("start", (string?)start.Json["state"]);
+        var end = await ReceiveAsync(ws);
+        Assert.Equal("tool_status", end.Type);
+        Assert.Equal("end", (string?)end.Json!["state"]);
+
+        await session.WaitUntilAsync(x => x.ToolResponses.Count == 1, Wait);
+        var response = session.ToolResponses[0];
+        Assert.Equal("c1", response.Id);
+        Assert.Equal("tra_diem_chuan", response.Name);
+        Assert.Equal("ok", (string?)response.Response["ket_qua"]);
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Turn_complete_after_tool_call_without_output_does_not_end_turn()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(DiemChuanCall());
+        await session.WaitUntilAsync(x => x.ToolResponses.Count == 1, Wait);
+        session.Emit(new LiveTurnComplete());
+        session.Emit(new LiveOutputTranscript("Điểm chuẩn ngành Công nghệ thông tin năm 2026 là 21,5."));
+        session.Emit(new LiveAudio([9, 9]));
+        session.Emit(new LiveTurnComplete());
+
+        var frames = await ReceiveUntilAsync(ws, "turn_end");
+        frames.AddRange(await StopAsync(ws));
+        Assert.Single(frames, x => x.Type == "turn_end");
+
+        var assistant = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "assistant");
+        Assert.Contains("Điểm chuẩn", assistant.NoiDung);
+        Assert.Equal("live", assistant.Kenh);
+        Assert.False(assistant.CoLoi);
+        var call = assistant.ToolCalls!.AsArray()[0]!;
+        Assert.Equal("tra_diem_chuan", (string?)call["name"]);
+        Assert.Equal("Công nghệ thông tin", (string?)call["args"]!["nganh"]);
+        Assert.Equal("ok", (string?)call["ket_qua"]);
+        Assert.Equal(assistant.Id, Guid.Parse((string)frames.Single(x => x.Type == "turn_end").Json!["messageId"]!));
+    }
+
+    [Fact]
+    public async Task Turn_saves_user_and_assistant_with_live_channel_and_masked_pii()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveInputTranscript("số tôi "));
+        session.Emit(new LiveInputTranscript("0912345678"));
+        session.Emit(new LiveOutputTranscript("Mình đã ghi nhận."));
+        session.Emit(new LiveTurnComplete());
+
+        var frames = await ReceiveUntilAsync(ws, "turn_end");
+        Assert.Equal(["số tôi ", "0912345678"], frames.Where(x => x.Type == "transcript_in").Select(x => (string)x.Json!["text"]!));
+        Assert.Equal(["Mình đã ghi nhận."], frames.Where(x => x.Type == "transcript_out").Select(x => (string)x.Json!["text"]!));
+
+        var msgs = await MessagesAsync(convId);
+        Assert.Equal(2, msgs.Count);
+        var user = Assert.Single(msgs, m => m.VaiTro == "user");
+        Assert.Equal("số tôi [SĐT]", user.NoiDung);
+        Assert.Equal("live", user.Kenh);
+        var assistant = Assert.Single(msgs, m => m.VaiTro == "assistant");
+        Assert.Equal("Mình đã ghi nhận.", assistant.NoiDung);
+        Assert.Equal("live", assistant.Kenh);
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Citations_sent_before_turn_end_when_tools_returned_sources()
+    {
+        var (ws, _, session) = await StartAsync();
+        session.Emit(DiemChuanCall());
+        await session.WaitUntilAsync(x => x.ToolResponses.Count == 1, Wait);
+        session.Emit(new LiveOutputTranscript("Điểm chuẩn là 21,5."));
+        session.Emit(new LiveTurnComplete());
+
+        var frames = await ReceiveUntilAsync(ws, "turn_end");
+        var citations = frames.FindIndex(x => x.Type == "citations");
+        Assert.True(citations >= 0, "thiếu khung citations");
+        Assert.Equal(frames.Count - 2, citations);
+        var item = Assert.Single(frames[citations].Json!["items"]!.AsArray())!;
+        Assert.Equal("Thông báo điểm chuẩn 2026", (string?)item["ten"]);
+        Assert.Equal("https://x.test/dc", (string?)item["url"]);
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Latency_recorded_from_last_input_transcript()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveInputTranscript("Điểm chuẩn "));
+        Assert.Equal("transcript_in", (await ReceiveAsync(ws)).Type);
+        f.Clock.Advance(TimeSpan.FromMilliseconds(500));
+        session.Emit(new LiveInputTranscript("ngành CNTT?"));
+        Assert.Equal("transcript_in", (await ReceiveAsync(ws)).Type);
+        f.Clock.Advance(TimeSpan.FromMilliseconds(250));
+        session.Emit(DiemChuanCall());
+        await session.WaitUntilAsync(x => x.ToolResponses.Count == 1, Wait);
+        f.Clock.Advance(TimeSpan.FromMilliseconds(1000));
+        session.Emit(new LiveAudio([1, 2]));
+        session.Emit(new LiveTurnComplete());
+        await ReceiveUntilAsync(ws, "turn_end");
+
+        var assistant = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "assistant");
+        Assert.Equal(250, (long)assistant.LatencyMs!["tool_call"]!);
+        Assert.Equal(1250, (long)assistant.LatencyMs["first_audio"]!);
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Latency_is_null_when_a_mark_is_missing()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveOutputTranscript("Xin chào."));
+        session.Emit(new LiveTurnComplete());
+        await ReceiveUntilAsync(ws, "turn_end");
+
+        var assistant = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "assistant");
+        Assert.Null(assistant.LatencyMs!["tool_call"]);
+        Assert.Null(assistant.LatencyMs["first_audio"]);
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Interrupted_turn_saves_partial_transcript()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveOutputTranscript("Học phí năm nay "));
+        session.Emit(new LiveInterrupted());
+        session.Emit(new LiveTurnComplete());
+
+        var frames = await ReceiveUntilAsync(ws, "turn_end");
+        var interrupted = frames.FindIndex(x => x.Type == "interrupted");
+        Assert.True(interrupted >= 0 && interrupted < frames.Count - 1, "phải nhận interrupted trước turn_end");
+        var assistant = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "assistant");
+        Assert.Equal("Học phí năm nay", assistant.NoiDung);
+        Assert.False(assistant.CoLoi);
+
+        // Lượt sau vẫn chạy bình thường.
+        session.Emit(new LiveOutputTranscript("Lượt mới."));
+        session.Emit(new LiveTurnComplete());
+        await ReceiveUntilAsync(ws, "turn_end");
+        Assert.Equal(2, (await MessagesAsync(convId)).Count(m => m.VaiTro == "assistant"));
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Resumption_handle_is_forwarded_to_client()
+    {
+        var (ws, _, session) = await StartAsync();
+        session.Emit(new LiveResumptionHandle("h-1"));
+        var fr = await ReceiveAsync(ws);
+        Assert.Equal("resume_handle", fr.Type);
+        Assert.Equal("h-1", (string?)fr.Json!["handle"]);
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Stop_message_ends_session_with_close_1000()
+    {
+        var (ws, _, session) = await StartAsync();
+        await SendJsonAsync(ws, new JsonObject { ["type"] = "ping" }); // JSON khác bị bỏ qua
+        await StopAsync(ws);
+        await session.WaitUntilAsync(x => x.Disposed, Wait);
+    }
+
+    [Fact]
+    public async Task Stop_mid_turn_saves_partial_turn_without_error_flag()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveInputTranscript("Cho mình hỏi"));
+        Assert.Equal("transcript_in", (await ReceiveAsync(ws)).Type);
+        await StopAsync(ws);
+
+        var user = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "user");
+        Assert.Equal("Cho mình hỏi", user.NoiDung);
+    }
+
+    [Fact]
+    public async Task Gemini_failure_saves_partial_turn_and_falls_back_to_chat()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveOutputTranscript("Điểm chuẩn "));
+        Assert.Equal("transcript_out", (await ReceiveAsync(ws)).Type);
+        session.Fail(new GeminiUnavailableException(503));
+
+        var frames = await ReceiveUntilCloseAsync(ws);
+        Assert.Equal("fallback_to_chat", frames[^2].Type);
+        Assert.Equal("gemini_loi", (string?)frames[^2].Json!["reason"]);
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, frames[^1].Close);
+        await DrainAsync();
+
+        var assistant = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "assistant");
+        Assert.Equal("Điểm chuẩn", assistant.NoiDung);
+        Assert.True(assistant.CoLoi);
+    }
+}
