@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using Tdmu.Advisor.Api.Infrastructure.Gemini;
+using Tdmu.Advisor.Api.Infrastructure.Gemini.Live;
 using Respawn;
 using Respawn.Graph;
 using Testcontainers.PostgreSql;
@@ -27,7 +28,10 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>Gemini giả thay cho IGeminiClient; test soạn Script/EmbedOverride trên đối tượng này.</summary>
     public FakeGeminiClient Gemini { get; } = new();
 
-    /// <summary>false (mặc định): thay IGeminiClient bằng <see cref="Gemini"/>. true: giữ GeminiRestClient thật
+    /// <summary>Gemini Live giả thay cho ILiveClient; test xếp phiên vào <see cref="FakeLiveClient.Sessions"/>.</summary>
+    public FakeLiveClient Live { get; } = new();
+
+    /// <summary>false (mặc định): thay IGeminiClient bằng <see cref="Gemini"/> và ILiveClient bằng <see cref="Live"/>. true: giữ GeminiRestClient và GenAiLiveClient thật
     /// (chỉ dùng cho smoke test <c>GeminiLive</c>, xem <see cref="RealGeminiApiFactory"/>).</summary>
     public virtual bool UseRealGemini => false;
 
@@ -56,6 +60,8 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         {
             services.RemoveAll<IGeminiClient>();
             services.AddSingleton<IGeminiClient>(Gemini);
+            services.RemoveAll<ILiveClient>();
+            services.AddSingleton<ILiveClient>(Live);
         });
     }
 
@@ -63,6 +69,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public async Task ResetDatabaseAsync()
     {
         Gemini.Reset();
+        Live.Reset();
         await using var conn = new NpgsqlConnection(_db.GetConnectionString());
         await conn.OpenAsync();
         if (_respawner is null)

@@ -71,6 +71,9 @@ if (builder.Configuration.GetValue<bool?>("Ingestion:Enabled") ?? true)
     builder.Services.AddHostedService<Tdmu.Advisor.Api.Features.Ingestion.IngestionWorker>();
 // Hạn chờ do GeminiRestClient tự đặt theo từng request (Gemini:RequestTimeoutSeconds, Gemini:PdfTimeoutSeconds).
 builder.Services.AddHttpClient<IGeminiClient, GeminiRestClient>(c => c.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.Configure<Tdmu.Advisor.Api.Infrastructure.Gemini.Live.LiveOptions>(
+    builder.Configuration.GetSection(Tdmu.Advisor.Api.Infrastructure.Gemini.Live.LiveOptions.Section));
+builder.Services.AddSingleton<Tdmu.Advisor.Api.Infrastructure.Gemini.Live.ILiveClient, Tdmu.Advisor.Api.Infrastructure.Gemini.Live.GenAiLiveClient>();
 
 builder.Services.AddIdentityCore<IdentityUser>(o =>
     {
