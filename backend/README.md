@@ -160,6 +160,17 @@ Thiếu key thì FAQ nháp cũng không bao giờ được embed, nên xuất b�
 | `Ingestion:PollSeconds` | `5` | Chu kỳ quét việc của worker. |
 | `Storage:Root` | `data/uploads` | Thư mục lưu file tải lên (tương đối với thư mục nội dung của API). |
 | `RateLimit:ChatPermitsPerMinute` | `20` | Giới hạn `/api/chat` theo IP mỗi phút. |
+| `RateLimit:LivePermitsPerMinute` | `10` | Giới hạn kết nối `/ws/live` theo IP mỗi phút. |
+| `RateLimit:TicketPermitsPerMinute` | `5` | Giới hạn `POST /api/tickets` theo IP mỗi phút. |
+| `Live:Model` | `gemini-3.8-live` | Model Gemini Live chính. |
+| `Live:FallbackModel` | `gemini-3.1-flash-live-preview` | Model Live dự phòng khi model chính không dùng được. |
+| `Live:Voice` | `Kore` | Giọng đọc. |
+| `Live:MaxSessionMinutes` | `10` | Thời lượng tối đa một phiên giọng nói. |
+| `Live:DailyMinuteBudget` | `300` | Ngân sách phút Live mỗi ngày; hết thì client được chuyển sang chat (`fallback_to_chat: het_ngan_sach`). |
+| `Live:MaxConcurrentSessions` | `20` | Số phiên Live đồng thời tối đa; quá thì `fallback_to_chat: qua_tai`. |
+| `Live:ContextTurns` | `6` | Số lượt hội thoại trước đưa vào ngữ cảnh khi bắt đầu phiên Live. |
+| `Live:ConnectTimeoutSeconds` | `10` | Hạn chờ kết nối tới Gemini Live. |
+| `Cors:AllowedOrigins` | `[]` (Development: `http://localhost:5173`, `http://localhost:5174`) | Danh sách origin được nhúng widget. |
 
 Giá trị trong bảng được đặt bằng user-secrets hoặc biến môi trường như mọi khóa khác (ví dụ `Agent__ChatModel=gemini-3-flash-preview`). Model chat phải nằm trong danh sách `GET https://generativelanguage.googleapis.com/v1beta/models` của key và hỗ trợ `generateContent`.
 
@@ -174,3 +185,33 @@ GEMINI_API_KEY=<key> GEMINI_CHAT_MODEL=gemini-3-flash-preview dotnet test backen
 ```
 
 Thiếu `GEMINI_API_KEY` thì test được báo Skipped. Test tự hỏi lại (tối đa 5 lần, cách nhau 20 giây) khi Gemini trả 429 hoặc 503, nên một lần chạy có thể mất vài phút và tốn khoảng 10 lượt gọi API.
+
+## 9. Widget nhúng: CORS và Gemini Live
+
+### CORS
+
+`Cors:AllowedOrigins` (mảng chuỗi, ví dụ `Cors__AllowedOrigins__0=https://tuyensinh.tdmu.edu.vn`) là danh sách origin được phép nhúng widget. Cùng danh sách này dùng cho hai nơi:
+
+- CORS HTTP (policy `widget`: method `GET`, `POST`, header `Content-Type`) áp cho `/api/chat`, `/api/tickets`, `/api/messages/*` và `/api/public/*`. Preflight được xử lý trước bộ giới hạn tốc độ và xác thực.
+- Kiểm tra `Origin` của `/ws/live` (origin lạ bị từ chối 403 trước khi bắt tay WebSocket).
+
+Danh sách rỗng (mặc định ở Staging/Production) thì mọi yêu cầu khác origin đều bị từ chối. `/api/admin/**` không bật CORS.
+
+### API công khai cho widget
+
+- `POST /api/tickets` `{conversationId?, hoTen, lienHe, lyDo?}` trả `201 {id}`. `hoTen` 1-100 ký tự; `lienHe` là SĐT Việt Nam (`^(\+84|0)\d{9,10}$` sau khi bỏ khoảng trắng, dấu chấm, gạch nối) hoặc email; `lyDo` tối đa 500 ký tự (rỗng thì lưu "Người dùng yêu cầu gặp cán bộ tư vấn"). `conversationId` không tồn tại thì lưu null. Lỗi trả 400 với `title` tiếng Việt.
+- `POST /api/messages/{id}/danh-gia` `{giaTri}` với `giaTri` là -1, 0 hoặc 1, trả 204; tin không tồn tại hoặc không phải của trợ lý trả 404.
+
+### Giao thức `/ws/live`
+
+WebSocket JSON (camelCase, mọi khung chữ có trường `type`) kèm khung nhị phân cho âm thanh: vào PCM16 16 kHz mono (khung 20-100 ms), ra PCM16 24 kHz mono; khung nhị phân quá 32 KB hoặc JSON quá 8 KB bị đóng với mã 1009. Client gửi `start`, `stop`; server gửi `ready`, `resume_handle`, `transcript_in`, `transcript_out`, `tool_status`, `citations`, `interrupted`, `turn_end`, `fallback_to_chat`, `error`. Mã đóng: 1000 kết thúc bình thường, 1008 vi phạm, 1009 khung quá lớn. Âm thanh không được lưu. Chi tiết từng trường: mục "Giao thức `/ws/live`" trong Global Constraints của kế hoạch `.superpowers/sdd/2026-12-06-p4-live-widget/global-constraints.md`.
+
+### Smoke test Gemini Live
+
+`GeminiLiveSmokeTests` gọi Gemini Live thật (cần key trong biến `GEMINI_API_KEY`, thiếu thì test báo Skipped). Phải chạy trên máy có đường ra Internet trực tiếp: các sandbox đám mây đi qua proxy HTTPS không mở được WebSocket tới Gemini.
+
+```bash
+GEMINI_API_KEY=<key> dotnet test backend/Tdmu.Advisor.sln --filter "FullyQualifiedName~GeminiLiveSmokeTests"
+```
+
+Các test tự động khác dùng `FakeLiveClient` và không bao giờ gọi Gemini thật.

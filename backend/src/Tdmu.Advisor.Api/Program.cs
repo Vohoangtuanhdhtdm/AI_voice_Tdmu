@@ -13,6 +13,8 @@ using Tdmu.Advisor.Api.Features.KnowledgeBase.Seed;
 using Tdmu.Advisor.Api.Features.Live;
 using Tdmu.Advisor.Api.Infrastructure.Auth;
 using Tdmu.Advisor.Api.Infrastructure.Gemini;
+using Tdmu.Advisor.Api.Infrastructure.Http;
+using Tdmu.Advisor.Api.Features.Conversations;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -38,6 +40,7 @@ builder.Services.AddScoped<Tdmu.Advisor.Api.Features.KnowledgeBase.Import.Import
 builder.Services.AddSingleton<Tdmu.Advisor.Api.Infrastructure.Storage.IFileStore, Tdmu.Advisor.Api.Infrastructure.Storage.LocalFileStore>();
 var chatPermits = builder.Configuration.GetValue<int?>("RateLimit:ChatPermitsPerMinute") ?? 20;
 var livePermits = builder.Configuration.GetValue<int?>("RateLimit:LivePermitsPerMinute") ?? 10;
+var ticketPermits = builder.Configuration.GetValue<int?>("RateLimit:TicketPermitsPerMinute") ?? 5;
 var permits = builder.Configuration.GetValue<int?>("RateLimit:PublicPermitsPerMinute") ?? 60;
 builder.Services.AddRateLimiter(o =>
 {
@@ -48,10 +51,14 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(Tdmu.Advisor.Api.Features.Agent.Chat.ChatEndpoints.RateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = chatPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy(PublicConversationEndpoints.TicketRateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = ticketPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     o.AddPolicy(Tdmu.Advisor.Api.Features.Live.LiveEndpoints.RateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = livePermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
+builder.Services.AddWidgetCors(builder.Configuration);
 var dataSourceBuilder = new NpgsqlDataSourceBuilder(builder.Configuration.GetConnectionString("Default"));
 dataSourceBuilder.UseVector();
 var dataSource = dataSourceBuilder.Build();
@@ -171,6 +178,8 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
+app.UseRouting();
+app.UseCors(); // trước rate limiter và xác thực để preflight OPTIONS không bị chặn
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -181,6 +190,7 @@ app.MapAuthEndpoints();
 app.MapPublicEndpoints();
 app.MapChatEndpoints();
 app.MapLiveEndpoints();
+app.MapPublicConversationEndpoints();
 
 app.Run();
 

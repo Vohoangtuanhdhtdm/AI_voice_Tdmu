@@ -19,7 +19,7 @@ public static class LiveEndpoints
     public const string Path = "/ws/live";
     public const string RateLimitPolicy = "live";
     public const string Kenh = "live";
-    public const string AllowedOriginsKey = "Cors:AllowedOrigins";
+    public const string AllowedOriginsKey = Infrastructure.Http.CorsSetup.AllowedOriginsKey;
     public static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(10);
 
     public const string InvalidRequestText = "Yêu cầu không hợp lệ";

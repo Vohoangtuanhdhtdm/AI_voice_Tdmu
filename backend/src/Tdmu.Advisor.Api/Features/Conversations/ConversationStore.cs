@@ -62,6 +62,14 @@ public class ConversationStore(AdvisorDbContext db)
         _ => node.DeepClone(),
     };
 
+    /// <summary>Đặt đánh giá cho tin trả lời của trợ lý. false nếu tin không tồn tại hoặc không phải của trợ lý.</summary>
+    public async Task<bool> RateAsync(Guid messageId, short value, CancellationToken ct) =>
+        await db.Set<Message>().Where(m => m.Id == messageId && m.VaiTro == "assistant")
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.DanhGia, value), ct) > 0;
+
+    public Task<bool> ConversationExistsAsync(Guid id, CancellationToken ct) =>
+        db.Set<Conversation>().AsNoTracking().AnyAsync(c => c.Id == id, ct);
+
     public Task<int> CountTicketsAsync(Guid conversationId, CancellationToken ct) =>
         db.Set<Ticket>().AsNoTracking().CountAsync(t => t.ConversationId == conversationId, ct);
 

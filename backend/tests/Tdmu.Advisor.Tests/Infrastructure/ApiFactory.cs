@@ -61,6 +61,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("RateLimit:PublicPermitsPerMinute", "100000");
         builder.UseSetting("RateLimit:ChatPermitsPerMinute", "100000");
         builder.UseSetting("RateLimit:LivePermitsPerMinute", "100000");
+        builder.UseSetting("RateLimit:TicketPermitsPerMinute", "100000");
         builder.UseSetting("Cors:AllowedOrigins:0", AllowedOrigin);
         builder.UseSetting("Storage:Root", StorageRoot);
         builder.UseSetting("Ingestion:Enabled", "false");

@@ -20,7 +20,7 @@ public static class ChatEndpoints
 
     public static void MapChatEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/chat", HandleAsync).AllowAnonymous().RequireRateLimiting(RateLimitPolicy);
+        app.MapPost("/api/chat", HandleAsync).AllowAnonymous().RequireRateLimiting(RateLimitPolicy).RequireCors(CorsSetup.WidgetPolicy);
     }
 
     private static async Task<IResult> HandleAsync(ChatRequest req, HttpContext http, ChatOrchestrator orchestrator, ILogger<ChatOrchestrator> logger)
