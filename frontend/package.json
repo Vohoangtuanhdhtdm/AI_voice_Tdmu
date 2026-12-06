@@ -3,8 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "pnpm -C apps/admin dev",
-    "build": "pnpm -C apps/admin build",
-    "test": "pnpm -C apps/admin test",
-    "typecheck": "pnpm -C apps/admin typecheck"
+    "build": "pnpm -r --if-present build",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck"
   }
 }
