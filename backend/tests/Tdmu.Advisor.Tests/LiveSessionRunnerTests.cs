@@ -324,8 +324,91 @@ public class LiveSessionRunnerTests(ApiFactory f)
         Assert.Equal("transcript_in", (await ReceiveAsync(ws)).Type);
         await StopAsync(ws);
 
-        var user = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "user");
+        var msgs = await MessagesAsync(convId);
+        var user = Assert.Single(msgs);
+        Assert.Equal("user", user.VaiTro);
         Assert.Equal("Cho mình hỏi", user.NoiDung);
+        Assert.False(user.CoLoi);
+    }
+
+    [Fact]
+    public async Task Abrupt_client_abort_saves_partial_turn_without_error_flag()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveOutputTranscript("Học phí "));
+        Assert.Equal("transcript_out", (await ReceiveAsync(ws)).Type);
+        ws.Abort();
+        await DrainAsync();
+
+        var assistant = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "assistant");
+        Assert.Equal("Học phí", assistant.NoiDung);
+        Assert.False(assistant.CoLoi);
+    }
+
+    [Fact]
+    public async Task Spoken_preamble_before_tool_call_does_not_end_turn_early()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveOutputTranscript("Để mình tra cứu. "));
+        session.Emit(DiemChuanCall());
+        await session.WaitUntilAsync(x => x.ToolResponses.Count == 1, Wait);
+        session.Emit(new LiveTurnComplete());
+        session.Emit(new LiveOutputTranscript("Điểm chuẩn là 21,5."));
+        session.Emit(new LiveTurnComplete());
+
+        var frames = await ReceiveUntilAsync(ws, "turn_end");
+        Assert.Contains(frames, x => x.Type == "citations");
+        frames.AddRange(await StopAsync(ws));
+        Assert.Single(frames, x => x.Type == "turn_end");
+
+        var assistant = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "assistant");
+        Assert.Equal("Để mình tra cứu. Điểm chuẩn là 21,5.", assistant.NoiDung);
+        Assert.Equal("tra_diem_chuan", (string?)assistant.ToolCalls!.AsArray()[0]!["name"]);
+    }
+
+    [Fact]
+    public async Task Late_input_transcript_does_not_move_speech_end_after_output_started()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveInputTranscript("Học phí "));
+        Assert.Equal("transcript_in", (await ReceiveAsync(ws)).Type);
+        f.Clock.Advance(TimeSpan.FromMilliseconds(400));
+        session.Emit(new LiveAudio([1, 2]));
+        Assert.NotNull((await ReceiveAsync(ws)).Binary);
+        f.Clock.Advance(TimeSpan.FromMilliseconds(200));
+        session.Emit(new LiveInputTranscript("bao nhiêu?"));
+        Assert.Equal("transcript_in", (await ReceiveAsync(ws)).Type);
+        session.Emit(new LiveTurnComplete());
+        await ReceiveUntilAsync(ws, "turn_end");
+
+        var assistant = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "assistant");
+        Assert.Equal(400, (long)assistant.LatencyMs!["first_audio"]!);
+        var user = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "user");
+        Assert.Equal("Học phí bao nhiêu?", user.NoiDung);
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Interrupted_tool_turn_completes_and_next_turn_is_separate()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(DiemChuanCall());
+        await session.WaitUntilAsync(x => x.ToolResponses.Count == 1, Wait);
+        session.Emit(new LiveInterrupted());
+        session.Emit(new LiveTurnComplete());
+        var first = await ReceiveUntilAsync(ws, "turn_end");
+        Assert.Contains(first, x => x.Type == "interrupted");
+
+        session.Emit(new LiveOutputTranscript("Lượt mới."));
+        session.Emit(new LiveTurnComplete());
+        await ReceiveUntilAsync(ws, "turn_end");
+
+        var assistants = (await MessagesAsync(convId)).Where(m => m.VaiTro == "assistant").ToList();
+        Assert.Equal(2, assistants.Count);
+        Assert.Equal("tra_diem_chuan", (string?)assistants[0].ToolCalls!.AsArray()[0]!["name"]);
+        Assert.Equal("Lượt mới.", assistants[1].NoiDung);
+        Assert.Empty(assistants[1].ToolCalls!.AsArray());
+        await StopAsync(ws);
     }
 
     [Fact]

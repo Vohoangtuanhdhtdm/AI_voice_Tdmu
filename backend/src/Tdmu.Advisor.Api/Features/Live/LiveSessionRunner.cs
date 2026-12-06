@@ -98,9 +98,9 @@ public class LiveSessionRunner(
                 }
             }
         }
-        catch (Exception ex) when (ct.IsCancellationRequested && IsTeardown(ex))
+        catch (Exception ex) when (IsTeardown(ex))
         {
-            // Vòng Gemini đã dừng và hủy vòng này.
+            // Vòng Gemini đã dừng và hủy vòng này, hoặc client ngắt ngang: kết thúc bình thường, không phải lỗi.
         }
     }
 
@@ -115,15 +115,18 @@ public class LiveSessionRunner(
                 {
                     case LiveAudio a:
                         turn.FirstAudio ??= clock.GetTimestamp();
+                        turn.AwaitingToolAnswer = false;
                         await socket.SendAudioAsync(a.Pcm24k, ct);
                         break;
                     case LiveInputTranscript t:
-                        turn.SpeechEnd = clock.GetTimestamp();
+                        // Mảnh transcript vào có thể tới trễ, sau khi trợ lý đã nói hoặc gọi tool: khi đó không dời mốc nữa.
+                        if (turn.FirstAudio is null && turn.ToolCallAt is null) turn.SpeechEnd = clock.GetTimestamp();
                         turn.In.Append(t.Text);
                         await socket.SendJsonAsync(LiveProtocol.TranscriptIn(t.Text), ct);
                         break;
                     case LiveOutputTranscript t:
                         turn.Out.Append(t.Text);
+                        turn.AwaitingToolAnswer = false;
                         await socket.SendJsonAsync(LiveProtocol.TranscriptOut(t.Text), ct);
                         break;
                     case LiveToolCall call:
@@ -171,24 +174,27 @@ public class LiveSessionRunner(
             responses.Add(new LiveToolResponse(c.Id, c.Name, result.ToJson()));
         }
         await gemini.SendToolResponsesAsync(responses, ct);
+        turn.AwaitingToolAnswer = true;
     }
 
     private async Task CompleteTurnAsync(LiveSocket socket, LiveSessionContext ctx, Turn turn, CancellationToken ct)
     {
-        // Sau tool response, Gemini có thể báo turnComplete trước khi nói: chờ lượt nói kế tiếp.
-        if (turn.ToolCallAt is not null && !turn.HasOutput) return;
+        // Sau tool response, Gemini có thể báo turnComplete trước khi nói câu trả lời (kể cả khi đã nói một câu dẫn
+        // trước lúc gọi tool): chờ lượt nói kế tiếp. Lượt bị ngắt thì chốt luôn, không gộp vào lượt sau.
+        if (turn.AwaitingToolAnswer && !turn.Interrupted) return;
         if (turn.IsEmpty) return;
 
         var sources = turn.Sources.ToList();
         var assistant = await SaveTurnAsync(ctx, turn, coLoi: false);
+        // Lượt chỉ có transcript vào (không có tin assistant) hoặc lưu lỗi: không có messageId để gửi turn_end.
         if (assistant is null) return;
         if (sources.Count > 0) await socket.SendJsonAsync(LiveProtocol.Citations(sources), ct);
         await socket.SendJsonAsync(LiveProtocol.TurnEnd(assistant.Id), ct);
     }
 
     /// <summary>
-    /// Lưu lượt hiện tại (tin <c>user</c> nếu có transcript vào, rồi tin <c>assistant</c>) và reset bộ đệm.
-    /// Lượt rỗng thì không lưu. Không hủy được (giống ChatOrchestrator): hủy giữa SaveChanges dễ lưu dở.
+    /// Lưu lượt hiện tại (tin <c>user</c> nếu có transcript vào, rồi tin <c>assistant</c> nếu có đầu ra hoặc tool call)
+    /// và reset bộ đệm; trả về tin <c>assistant</c> (null nếu không có). Lượt rỗng thì không lưu. Không hủy được (giống ChatOrchestrator): hủy giữa SaveChanges dễ lưu dở.
     /// Lỗi lưu được ghi log và dọn ChangeTracker, để LiveBudget.FinishAsync ở endpoint vẫn lưu được.
     /// </summary>
     private async Task<Message?> SaveTurnAsync(LiveSessionContext ctx, Turn turn, bool coLoi)
@@ -197,12 +203,14 @@ public class LiveSessionRunner(
         var userText = turn.In.ToString().Trim();
         var assistantText = turn.Out.ToString().Trim();
         var toolCalls = turn.ToolCalls;
+        var saveAssistant = turn.HasOutput || toolCalls.Count > 0;
         var latency = turn.Latency(clock);
         turn.Reset();
         try
         {
             if (userText.Length > 0)
                 await store.AddAsync(ctx.ConversationId, "user", LiveEndpoints.Kenh, userText, null, null, false, CancellationToken.None);
+            if (!saveAssistant) return null;
             return await store.AddAsync(ctx.ConversationId, "assistant", LiveEndpoints.Kenh, assistantText, toolCalls, latency, coLoi, CancellationToken.None);
         }
         catch (Exception ex)
@@ -227,20 +235,26 @@ public class LiveSessionRunner(
         public long? ToolCallAt { get; set; }
         public long? FirstAudio { get; set; }
         public bool Interrupted { get; set; }
+        /// <summary>Đã gửi tool response mà Gemini chưa nói gì sau đó.</summary>
+        public bool AwaitingToolAnswer { get; set; }
 
         public bool HasOutput => Out.Length > 0 || FirstAudio is not null;
 
         public bool IsEmpty => In.Length == 0 && !HasOutput && ToolCallAt is null;
 
-        /// <summary><c>{tool_call, first_audio}</c>: số ms tính từ <see cref="SpeechEnd"/>, null nếu thiếu mốc.</summary>
+        /// <summary><c>{tool_call, first_audio}</c>: số ms tính từ <see cref="SpeechEnd"/>, null nếu thiếu mốc hoặc ra số âm.</summary>
         public JsonObject Latency(TimeProvider clock) => new()
         {
             ["tool_call"] = Since(clock, ToolCallAt),
             ["first_audio"] = Since(clock, FirstAudio),
         };
 
-        private long? Since(TimeProvider clock, long? mark) =>
-            SpeechEnd is { } start && mark is { } end ? (long)clock.GetElapsedTime(start, end).TotalMilliseconds : null;
+        private long? Since(TimeProvider clock, long? mark)
+        {
+            if (SpeechEnd is not { } start || mark is not { } end) return null;
+            var ms = (long)clock.GetElapsedTime(start, end).TotalMilliseconds;
+            return ms < 0 ? null : ms;
+        }
 
         public void Reset()
         {
@@ -249,7 +263,7 @@ public class LiveSessionRunner(
             ToolCalls = [];
             Sources.Clear();
             SpeechEnd = ToolCallAt = FirstAudio = null;
-            Interrupted = false;
+            Interrupted = AwaitingToolAnswer = false;
         }
     }
 }
