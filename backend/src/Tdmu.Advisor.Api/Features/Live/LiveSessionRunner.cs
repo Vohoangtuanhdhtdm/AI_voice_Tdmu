@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Options;
 using Tdmu.Advisor.Api.Features.Agent.Tools;
 using Tdmu.Advisor.Api.Features.Conversations;
 using Tdmu.Advisor.Api.Features.KnowledgeBase;
@@ -11,38 +12,81 @@ using Tdmu.Advisor.Api.Infrastructure.Gemini.Live;
 
 namespace Tdmu.Advisor.Api.Features.Live;
 
-/// <summary>Thông tin một phiên Live đã bắt tay xong. <see cref="Gemini"/> là phiên Gemini đầu tiên; endpoint dispose nó.</summary>
+/// <summary>Thông tin một phiên Live đã bắt tay xong. <see cref="Gemini"/> chỉ là phiên Gemini đầu tiên: khi nối lại, runner thay
+/// phiên và dispose phiên cũ; phiên đang dùng là <see cref="LiveSessionRunner.Current"/>, endpoint dispose phiên đó.</summary>
 public record LiveSessionContext(Guid ConversationId, KbScope Scope, string SystemInstruction, string Model, ILiveSession Gemini, Guid LiveSessionId);
 
 /// <summary>
 /// Cầu nối client ↔ Gemini cho một phiên (scoped). Hai vòng lặp chạy song song, vòng nào kết thúc thì hủy vòng kia:
 /// client → Gemini chỉ chuyển audio; Gemini → client chuyển audio/transcript, chạy tool, chốt và lưu từng lượt.
 /// Mọi lần ghi DB (qua <see cref="ConversationStore"/>, dùng chung DbContext của request với LiveBudget) chỉ diễn ra
-/// trong vòng Gemini → client hoặc sau khi cả hai vòng đã dừng, không bao giờ đồng thời.
+/// trong vòng Gemini → client hoặc khi vòng đó đã dừng, không bao giờ đồng thời.
+/// Phiên giới hạn <c>Live:MaxSessionMinutes</c> (đo bằng <see cref="TimeProvider"/>). Gemini gửi GoAway hoặc rớt luồng thì
+/// nối lại một lần bằng resume handle mới nhất, không báo client; mỗi lần nối lại thành công được thêm một lần cho lần rớt sau.
 /// </summary>
 public class LiveSessionRunner(
-    ToolRegistry tools, ConversationStore store, AdvisorDbContext db, TimeProvider clock, ILogger<LiveSessionRunner> log)
+    ToolRegistry tools, ConversationStore store, AdvisorDbContext db, ILiveClient live, IOptions<LiveOptions> options,
+    TimeProvider clock, ILogger<LiveSessionRunner> log)
 {
+    public const string TimeCapCode = "het_thoi_gian";
+
     /// <summary>Vì sao vòng Gemini → client dừng. <see cref="Error"/> chỉ có khi <see cref="Kind"/> là Failed.</summary>
-    private enum GeminiEndKind { Cancelled, Closed, Failed }
+    private enum GeminiEndKind { Cancelled, Closed, Failed, GoAway }
 
     private sealed record GeminiEnd(GeminiEndKind Kind, Exception? Error = null);
 
+    private volatile ILiveSession? _current;
+    private volatile string? _latestHandle;
+
+    /// <summary>Phiên Gemini đang dùng (sau khi nối lại thì khác <see cref="LiveSessionContext.Gemini"/>). Các phiên bị thay đã được
+    /// runner dispose; endpoint dispose phiên này sau khi chốt live_session.</summary>
+    public ILiveSession? Current => _current;
+
+    public static string TimeCapText(int minutes) =>
+        $"Phiên nói đã đạt thời lượng tối đa {minutes} phút. Bạn có thể bắt đầu phiên mới hoặc chuyển sang Chat.";
+
     public async Task RunAsync(LiveSocket socket, LiveSessionContext ctx, CancellationToken ct)
     {
+        _current = ctx.Gemini;
+        var maxMinutes = options.Value.MaxSessionMinutes;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // Chỉ dừng phía Gemini (nhận sự kiện, tool). Gửi xuống client vẫn dùng stop.Token: hủy một lần gửi WebSocket đang chạy
+        // sẽ abort socket, và khi hết giờ thì không báo được het_thoi_gian nữa.
+        using var geminiStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         var turn = new Turn();
         var toolContext = new ToolContext(ctx.Scope, ctx.ConversationId);
-        var clientLoop = PumpClientAsync(socket, ctx.Gemini, stop.Token);
-        var geminiLoop = PumpGeminiAsync(socket, ctx, turn, toolContext, stop.Token);
+        // Hẹn giờ tạo trước hai vòng lặp: client nhận được khung đầu tiên do runner chuyển thì giờ đã chạy.
+        var cap = maxMinutes > 0
+            ? Task.Delay(TimeSpan.FromMinutes(maxMinutes), clock, stop.Token)
+            : Task.Delay(Timeout.Infinite, stop.Token);
+        var clientLoop = PumpClientAsync(socket, stop.Token);
+        var geminiLoop = PumpGeminiAsync(socket, ctx, ctx.Gemini, turn, toolContext, geminiStop.Token, stop.Token);
         Exception? failure = null;
         try
         {
-            var first = await Task.WhenAny(clientLoop, geminiLoop);
-            // Gemini dừng trước (lỗi hoặc tự đóng phiên): báo client trước khi hủy vòng client,
-            // vì hủy lần nhận WebSocket sẽ abort socket và không gửi được gì nữa.
-            if (first == geminiLoop && geminiLoop.IsCompletedSuccessfully && geminiLoop.Result.Kind != GeminiEndKind.Cancelled)
-                await OnGeminiLostAsync(socket, ctx, turn, geminiLoop.Result);
+            while (true)
+            {
+                var first = await Task.WhenAny(clientLoop, geminiLoop, cap);
+                if (first == cap)
+                {
+                    if (cap.IsCompletedSuccessfully)
+                    {
+                        // Dừng vòng Gemini trước, để lưu lượt dở mà không tranh DbContext với nó.
+                        geminiStop.Cancel();
+                        await geminiLoop;
+                        await OnTimeCapAsync(socket, ctx, turn, maxMinutes);
+                    }
+                    break;
+                }
+                if (first != geminiLoop || !geminiLoop.IsCompletedSuccessfully || geminiLoop.Result.Kind == GeminiEndKind.Cancelled)
+                    break;
+                // Gemini dừng trước (GoAway, lỗi, hoặc tự đóng phiên): nối lại, hoặc báo client trước khi hủy vòng client,
+                // vì hủy lần nhận WebSocket sẽ abort socket và không gửi được gì nữa.
+                var next = await OnGeminiLostAsync(socket, ctx, turn, geminiLoop.Result, stop.Token);
+                if (next is null) break;
+                await ReplaceSessionAsync(next);
+                geminiLoop = PumpGeminiAsync(socket, ctx, next, turn, toolContext, geminiStop.Token, stop.Token);
+            }
         }
         catch (Exception ex)
         {
@@ -65,22 +109,60 @@ public class LiveSessionRunner(
         if (failure is not null) ExceptionDispatchInfo.Throw(failure);
     }
 
+    /// <summary>Hết thời lượng: chốt lượt dở (không lỗi), báo <c>error het_thoi_gian</c> và đóng 1000. Vòng Gemini đã dừng.</summary>
+    private async Task OnTimeCapAsync(LiveSocket socket, LiveSessionContext ctx, Turn turn, int minutes)
+    {
+        log.LogInformation("Phiên Live {LiveSessionId} đạt thời lượng tối đa {Minutes} phút", ctx.LiveSessionId, minutes);
+        await SaveTurnAsync(ctx, turn, coLoi: false);
+        await socket.SendJsonAsync(LiveProtocol.Error(TimeCapCode, TimeCapText(minutes)), CancellationToken.None);
+        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, TimeCapCode);
+    }
+
     /// <summary>
-    /// Gemini mất (ReceiveAsync ném lỗi đã ánh xạ, hoặc Gemini tự đóng phiên): lưu phần dở với <c>CoLoi = true</c>,
-    /// báo <c>fallback_to_chat gemini_loi</c> và đóng 1000. Task 5 mở rộng chỗ này để kết nối lại bằng resume handle.
+    /// Gemini mất (GoAway, ReceiveAsync ném lỗi đã ánh xạ, hoặc Gemini tự đóng phiên). Có resume handle thì nối lại một lần, cùng
+    /// model, và trả về phiên mới (lượt dở giữ nguyên, client không được báo); việc nối lại không chạm DB nên an toàn dù vòng
+    /// client vẫn chạy. Không có handle hoặc nối lại thất bại: lưu phần dở với <c>CoLoi = true</c>,
+    /// báo <c>fallback_to_chat gemini_loi</c>, đóng 1000 và trả về null.
     /// </summary>
-    private async Task OnGeminiLostAsync(LiveSocket socket, LiveSessionContext ctx, Turn turn, GeminiEnd end)
+    private async Task<ILiveSession?> OnGeminiLostAsync(LiveSocket socket, LiveSessionContext ctx, Turn turn, GeminiEnd end, CancellationToken ct)
     {
         // Chỉ ghi thông điệp đã ánh xạ, không ghi exception gốc (URL của SDK Live có thể chứa key).
-        log.LogWarning("Phiên Live {LiveSessionId} mất Gemini: {Message}", ctx.LiveSessionId,
-            end.Error?.Message ?? "Gemini đóng phiên");
+        var reason = end.Kind == GeminiEndKind.GoAway ? "GoAway" : end.Error?.Message ?? "Gemini đóng phiên";
+        if (_latestHandle is { } handle)
+        {
+            try
+            {
+                var next = await live.ConnectAsync(
+                    LiveEndpoints.SessionConfig(ctx.Model, ctx.SystemInstruction, tools, options.Value, handle), ct);
+                log.LogInformation("Phiên Live {LiveSessionId} đã nối lại Gemini sau: {Reason}", ctx.LiveSessionId, reason);
+                return next;
+            }
+            catch (Exception ex) when (ex is GeminiUnavailableException or GeminiNotConfiguredException
+                                       || (ex is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                log.LogWarning("Phiên Live {LiveSessionId} không nối lại được Gemini: {Message}", ctx.LiveSessionId,
+                    ex is OperationCanceledException ? "kết nối client đã đóng" : ex.Message);
+            }
+        }
+        log.LogWarning("Phiên Live {LiveSessionId} mất Gemini: {Message}", ctx.LiveSessionId, reason);
         await SaveTurnAsync(ctx, turn, coLoi: true);
         await socket.SendJsonAsync(LiveProtocol.FallbackToChat("gemini_loi"), CancellationToken.None);
         await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "gemini_loi");
+        return null;
     }
 
-    /// <summary>Client → Gemini: audio đi thẳng; <c>stop</c> hoặc client đóng thì dừng; JSON khác bỏ qua. Không chạm DB.</summary>
-    private static async Task PumpClientAsync(LiveSocket socket, ILiveSession gemini, CancellationToken ct)
+    /// <summary>Đặt phiên mới làm phiên hiện tại (vòng client gửi audio vào đó từ frame kế tiếp) rồi đóng phiên cũ.</summary>
+    private async Task ReplaceSessionAsync(ILiveSession next)
+    {
+        var old = _current;
+        _current = next;
+        if (old is null) return;
+        try { await old.DisposeAsync(); }
+        catch (Exception ex) { log.LogWarning("Đóng phiên Gemini Live cũ lỗi: {Type}", ex.GetType().Name); }
+    }
+
+    /// <summary>Client → Gemini: audio đi thẳng vào phiên hiện tại; <c>stop</c> hoặc client đóng thì dừng; JSON khác bỏ qua. Không chạm DB.</summary>
+    private async Task PumpClientAsync(LiveSocket socket, CancellationToken ct)
     {
         try
         {
@@ -93,7 +175,14 @@ public class LiveSessionRunner(
                     case ClientJson { Json: var j } when (string?)j["type"] == "stop":
                         return;
                     case ClientAudio a:
-                        await gemini.SendAudioAsync(a.Pcm, ct);
+                        try
+                        {
+                            await _current!.SendAudioAsync(a.Pcm, ct);
+                        }
+                        catch (GeminiUnavailableException) when (!ct.IsCancellationRequested)
+                        {
+                            // Phiên Gemini vừa rớt hoặc đang được thay: bỏ frame này; vòng Gemini lo nối lại hoặc báo client.
+                        }
                         break;
                 }
             }
@@ -104,45 +193,50 @@ public class LiveSessionRunner(
         }
     }
 
-    /// <summary>Gemini → client. Là nơi duy nhất ghi DB trong lúc phiên chạy.</summary>
-    private async Task<GeminiEnd> PumpGeminiAsync(LiveSocket socket, LiveSessionContext ctx, Turn turn, ToolContext toolContext, CancellationToken ct)
+    /// <summary>Gemini → client trên một phiên Gemini. Là nơi duy nhất ghi DB trong lúc phiên chạy. <paramref name="ct"/> dừng phía
+    /// Gemini (nhận sự kiện, tool); <paramref name="sendCt"/> chỉ dùng cho các lần gửi xuống client.</summary>
+    private async Task<GeminiEnd> PumpGeminiAsync(LiveSocket socket, LiveSessionContext ctx, ILiveSession gemini, Turn turn,
+        ToolContext toolContext, CancellationToken ct, CancellationToken sendCt)
     {
         try
         {
-            await foreach (var e in ctx.Gemini.ReceiveAsync(ct))
+            await foreach (var e in gemini.ReceiveAsync(ct))
             {
                 switch (e)
                 {
                     case LiveAudio a:
                         turn.FirstAudio ??= clock.GetTimestamp();
                         turn.AwaitingToolAnswer = false;
-                        await socket.SendAudioAsync(a.Pcm24k, ct);
+                        await socket.SendAudioAsync(a.Pcm24k, sendCt);
                         break;
                     case LiveInputTranscript t:
                         // Mảnh transcript vào có thể tới trễ, sau khi trợ lý đã nói hoặc gọi tool: khi đó không dời mốc nữa.
                         if (turn.FirstAudio is null && turn.ToolCallAt is null) turn.SpeechEnd = clock.GetTimestamp();
                         turn.In.Append(t.Text);
-                        await socket.SendJsonAsync(LiveProtocol.TranscriptIn(t.Text), ct);
+                        await socket.SendJsonAsync(LiveProtocol.TranscriptIn(t.Text), sendCt);
                         break;
                     case LiveOutputTranscript t:
                         turn.Out.Append(t.Text);
                         turn.AwaitingToolAnswer = false;
-                        await socket.SendJsonAsync(LiveProtocol.TranscriptOut(t.Text), ct);
+                        await socket.SendJsonAsync(LiveProtocol.TranscriptOut(t.Text), sendCt);
                         break;
                     case LiveToolCall call:
-                        await RunToolsAsync(socket, ctx.Gemini, call, turn, toolContext, ct);
+                        await RunToolsAsync(socket, gemini, call, turn, toolContext, ct, sendCt);
                         break;
                     case LiveInterrupted:
                         turn.Interrupted = true;
-                        await socket.SendJsonAsync(LiveProtocol.Interrupted(), ct);
+                        await socket.SendJsonAsync(LiveProtocol.Interrupted(), sendCt);
                         break;
                     case LiveResumptionHandle h:
-                        await socket.SendJsonAsync(LiveProtocol.ResumeHandle(h.Handle), ct);
+                        _latestHandle = h.Handle;
+                        await socket.SendJsonAsync(LiveProtocol.ResumeHandle(h.Handle), sendCt);
                         break;
                     case LiveTurnComplete:
-                        await CompleteTurnAsync(socket, ctx, turn, ct);
+                        await CompleteTurnAsync(socket, ctx, turn, sendCt);
                         break;
-                    // LiveGoAway: Task 5 (kết nối lại).
+                    case LiveGoAway:
+                        // Nối lại ngay bằng handle mới nhất (RunAsync), không đợi Gemini cắt.
+                        return new GeminiEnd(GeminiEndKind.GoAway);
                 }
             }
             return new GeminiEnd(ct.IsCancellationRequested ? GeminiEndKind.Cancelled : GeminiEndKind.Closed);
@@ -157,15 +251,16 @@ public class LiveSessionRunner(
         }
     }
 
-    private async Task RunToolsAsync(LiveSocket socket, ILiveSession gemini, LiveToolCall call, Turn turn, ToolContext toolContext, CancellationToken ct)
+    private async Task RunToolsAsync(LiveSocket socket, ILiveSession gemini, LiveToolCall call, Turn turn, ToolContext toolContext,
+        CancellationToken ct, CancellationToken sendCt)
     {
         turn.ToolCallAt ??= clock.GetTimestamp();
         var responses = new List<LiveToolResponse>();
         foreach (var c in call.Calls)
         {
-            await socket.SendJsonAsync(LiveProtocol.ToolStatus(c.Name, "start"), ct);
+            await socket.SendJsonAsync(LiveProtocol.ToolStatus(c.Name, "start"), sendCt);
             var result = await tools.InvokeAsync(c.Name, (JsonObject)c.Args.DeepClone(), toolContext, ct);
-            await socket.SendJsonAsync(LiveProtocol.ToolStatus(c.Name, "end"), ct);
+            await socket.SendJsonAsync(LiveProtocol.ToolStatus(c.Name, "end"), sendCt);
 
             // Cùng dạng với ChatOrchestrator; ConversationStore che SĐT/email trước khi lưu.
             turn.ToolCalls.Add(new JsonObject { ["name"] = c.Name, ["args"] = c.Args.DeepClone(), ["ket_qua"] = result.KetQua });

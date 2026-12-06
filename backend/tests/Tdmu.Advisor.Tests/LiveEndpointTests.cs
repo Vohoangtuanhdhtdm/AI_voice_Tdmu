@@ -69,9 +69,10 @@ public class LiveEndpointTests(ApiFactory f)
         }
     }
 
-    private static JsonObject Start(bool? consent = true, string? scope = null, string? token = null, Guid? conversationId = null)
+    private static JsonObject Start(bool? consent = true, string? scope = null, string? token = null, Guid? conversationId = null, string? resumeHandle = null)
     {
         var o = new JsonObject { ["type"] = "start" };
+        if (resumeHandle is not null) o["resumeHandle"] = resumeHandle;
         if (consent is not null) o["consent"] = consent;
         if (scope is not null) o["scope"] = scope;
         if (token is not null) o["accessToken"] = token;
@@ -385,5 +386,54 @@ public class LiveEndpointTests(ApiFactory f)
         var big = new JsonObject { ["type"] = "start", ["consent"] = true, ["resumeHandle"] = new string('x', 8 * 1024) };
         await SendJsonAsync(ws, big);
         Assert.Equal(WebSocketCloseStatus.MessageTooBig, await ReceiveCloseAsync(ws));
+    }
+
+    [Fact]
+    public async Task Client_start_with_resume_handle_passes_it_to_connect()
+    {
+        await KbSeed.SeedReleaseAsync(f);
+        var (ws, m) = await StartAsync(Start(resumeHandle: "h-client"));
+        Assert.Equal("ready", (string?)m["type"]);
+        var connect = Assert.Single(f.Live.Connects);
+        Assert.Equal("h-client", connect.ResumeHandle);
+        Assert.Equal("gemini-3.8-live", connect.Model);
+        await AbortAndDrainAsync(ws);
+    }
+
+    [Fact]
+    public async Task Rejected_resume_handle_falls_back_to_fresh_session()
+    {
+        await KbSeed.SeedReleaseAsync(f);
+        var convId = Guid.NewGuid();
+        using (var s = f.Services.CreateScope())
+        {
+            var db = s.ServiceProvider.GetRequiredService<AdvisorDbContext>();
+            db.Add(new Conversation { Id = convId, BatDau = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        f.Live.FailConnect = new GeminiUnavailableException(400);
+        f.Live.FailConnectTimes = 1;
+        var (ws, m) = await StartAsync(Start(resumeHandle: "h-cu", conversationId: convId));
+        Assert.Equal("ready", (string?)m["type"]);
+        Assert.Equal(convId, Guid.Parse((string)m["conversationId"]!));
+        Assert.Equal("gemini-3.8-live", (string?)m["model"]);
+
+        Assert.Equal(2, f.Live.Connects.Count);
+        Assert.Equal("h-cu", f.Live.Connects[0].ResumeHandle);
+        Assert.Null(f.Live.Connects[1].ResumeHandle);
+        Assert.Equal("gemini-3.8-live", f.Live.Connects[1].Model);
+        await AbortAndDrainAsync(ws);
+    }
+
+    [Fact]
+    public async Task Rejected_resume_handle_and_failed_fresh_connect_sends_gemini_loi()
+    {
+        await KbSeed.SeedReleaseAsync(f);
+        f.Live.FailConnect = new GeminiUnavailableException(503);
+        var (ws, m) = await StartAsync(Start(resumeHandle: "h-cu"));
+        AssertFallback(m, "gemini_loi");
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, await ReceiveCloseAsync(ws));
+        Assert.Equal(["h-cu", null, null], f.Live.Connects.Select(c => c.ResumeHandle));
+        Assert.Equal(["gemini-3.8-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"], f.Live.Connects.Select(c => c.Model));
     }
 }

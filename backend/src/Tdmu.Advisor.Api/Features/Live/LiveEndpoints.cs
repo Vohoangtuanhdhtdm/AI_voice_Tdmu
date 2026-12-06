@@ -140,6 +140,7 @@ public static class LiveEndpoints
             return;
         }
         ILiveSession? gemini = null;
+        LiveSessionRunner? runner = null;
         LiveSessionRecord? record = null;
         try
         {
@@ -158,10 +159,24 @@ public static class LiveEndpoints
             // 8. System instruction kèm các lượt gần nhất.
             var instruction = SystemPrompt.Build(Kenh, nam) + ContextBlock(await store.RecentAsync(conv.Id, options.ContextTurns, ct));
 
-            // 9. Kết nối Gemini Live, thử mô hình dự phòng một lần.
-            var declarations = sp.GetRequiredService<ToolRegistry>().Declarations();
-            (gemini, var model) = await ConnectAsync(sp.GetRequiredService<ILiveClient>(), options,
-                m => new LiveSessionConfig(m, instruction, declarations, options.Voice, start.ResumeHandle), conv.Id, log, ct);
+            // 9. Kết nối Gemini Live. Client gửi resumeHandle thì thử nối lại bằng handle đó (mô hình chính); Gemini từ chối
+            //    thì mở phiên mới như bình thường, vẫn trong hội thoại này. Phiên mới thử mô hình dự phòng một lần.
+            var live = sp.GetRequiredService<ILiveClient>();
+            var tools = sp.GetRequiredService<ToolRegistry>();
+            var model = options.Model;
+            if (start.ResumeHandle is { } handle)
+            {
+                try
+                {
+                    gemini = await live.ConnectAsync(SessionConfig(model, instruction, tools, options, handle), ct);
+                }
+                catch (Exception ex) when (ex is GeminiUnavailableException or GeminiNotConfiguredException)
+                {
+                    log.LogWarning("Gemini Live không nhận resume handle của hội thoại {ConversationId}, mở phiên mới: {Message}", conv.Id, ex.Message);
+                }
+            }
+            if (gemini is null)
+                (gemini, model) = await ConnectAsync(live, options, m => SessionConfig(m, instruction, tools, options, null), conv.Id, log, ct);
             if (gemini is null)
             {
                 await RejectAsync(socket, LiveProtocol.FallbackToChat("gemini_loi"), WebSocketCloseStatus.NormalClosure, ct);
@@ -172,21 +187,23 @@ public static class LiveEndpoints
             record = await budget.StartAsync(conv.Id, model, ct);
             await socket.SendJsonAsync(LiveProtocol.Ready(conv.Id, model), ct);
             var ctx = new LiveSessionContext(conv.Id, start.Scope, instruction, model, gemini, record.Id);
-            await sp.GetRequiredService<LiveSessionRunner>().RunAsync(socket, ctx, ct);
+            runner = sp.GetRequiredService<LiveSessionRunner>();
+            await runner.RunAsync(socket, ctx, ct);
             await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "");
         }
         finally
         {
-            // 11. Luôn trả chỗ, chốt thời lượng và đóng phiên Gemini, kể cả khi client ngắt ngang.
+            // 11. Luôn trả chỗ, chốt thời lượng và đóng phiên Gemini đang dùng, kể cả khi client ngắt ngang
+            //     (phiên bị thay khi nối lại đã được runner đóng).
             gate.Exit();
             if (record is not null)
             {
                 try { await budget.FinishAsync(record.Id, CancellationToken.None); }
                 catch (Exception ex) { log.LogError(ex, "Không chốt được thời lượng phiên Live {Id}", record.Id); }
             }
-            if (gemini is not null)
+            if ((runner?.Current ?? gemini) is { } current)
             {
-                try { await gemini.DisposeAsync(); }
+                try { await current.DisposeAsync(); }
                 catch (Exception ex) { log.LogWarning("Đóng phiên Gemini Live lỗi: {Type}", ex.GetType().Name); }
             }
         }
@@ -197,6 +214,10 @@ public static class LiveEndpoints
         await socket.SendJsonAsync(message, ct);
         await socket.CloseAsync(status, (string?)message["code"] ?? (string?)message["reason"] ?? "");
     }
+
+    /// <summary>Cấu hình phiên Gemini Live, dùng chung cho lần kết nối đầu và khi runner nối lại.</summary>
+    internal static LiveSessionConfig SessionConfig(string model, string instruction, ToolRegistry tools, LiveOptions o, string? resumeHandle) =>
+        new(model, instruction, tools.Declarations(), o.Voice, resumeHandle);
 
     private static async Task<(ILiveSession? Session, string Model)> ConnectAsync(
         ILiveClient live, LiveOptions o, Func<string, LiveSessionConfig> config, Guid conversationId, ILogger log, CancellationToken ct)
