@@ -94,4 +94,14 @@ public class LiveLimitsTests(ApiFactory f)
         Assert.Equal(clock.GetUtcNow().UtcDateTime, saved.KetThuc);
         Assert.Equal("gemini-x", saved.Model);
     }
+
+    [Fact]
+    public async Task Reset_never_moves_clock_backwards()
+    {
+        f.Clock.Advance(TimeSpan.FromMinutes(30));
+        var advanced = f.Clock.GetUtcNow();
+        await f.ResetDatabaseAsync();
+        await f.ResetDatabaseAsync();
+        Assert.True(f.Clock.GetUtcNow() >= advanced);
+    }
 }

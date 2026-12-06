@@ -32,11 +32,11 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>Gemini Live giả thay cho ILiveClient; test xếp phiên vào <see cref="FakeLiveClient.Sessions"/>.</summary>
     public FakeLiveClient Live { get; } = new();
 
-    /// <summary>false (mặc định): thay IGeminiClient bằng <see cref="Gemini"/> và ILiveClient bằng <see cref="Live"/>. true: giữ GeminiRestClient và GenAiLiveClient thật
-    /// (chỉ dùng cho smoke test <c>GeminiLive</c>, xem <see cref="RealGeminiApiFactory"/>).</summary>
     /// <summary>Đồng hồ giả thay cho TimeProvider (khởi tạo bằng giờ thật); test tua bằng <c>Clock.Advance</c>.</summary>
     public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
 
+    /// <summary>false (mặc định): thay IGeminiClient bằng <see cref="Gemini"/> và ILiveClient bằng <see cref="Live"/>. true: giữ GeminiRestClient và GenAiLiveClient thật
+    /// (chỉ dùng cho smoke test <c>GeminiLive</c>, xem <see cref="RealGeminiApiFactory"/>).</summary>
     public virtual bool UseRealGemini => false;
 
     public async Task InitializeAsync() => await _db.StartAsync();
@@ -76,7 +76,9 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         Gemini.Reset();
         Live.Reset();
-        Clock.SetUtcNow(DateTimeOffset.UtcNow);
+        // Chỉ tiến, không lùi: SetUtcNow ném lỗi nếu lùi, mà test có thể đã tua Clock vượt giờ thật.
+        var real = DateTimeOffset.UtcNow;
+        if (real > Clock.GetUtcNow()) Clock.SetUtcNow(real);
         await using var conn = new NpgsqlConnection(_db.GetConnectionString());
         await conn.OpenAsync();
         if (_respawner is null)
