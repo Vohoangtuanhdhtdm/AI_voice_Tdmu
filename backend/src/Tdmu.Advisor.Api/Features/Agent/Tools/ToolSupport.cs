@@ -47,7 +47,7 @@ public static class ToolText
 
     public static string Date(DateTimeOffset t) => TimeZoneInfo.ConvertTime(t, VietnamTime).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
 
-    private static readonly TimeZoneInfo VietnamTime = FindVietnamTime();
+    public static readonly TimeZoneInfo VietnamTime = FindVietnamTime();
 
     private static TimeZoneInfo FindVietnamTime()
     {

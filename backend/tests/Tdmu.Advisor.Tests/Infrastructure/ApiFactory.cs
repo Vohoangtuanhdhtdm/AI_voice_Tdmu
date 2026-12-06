@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using Tdmu.Advisor.Api.Infrastructure.Gemini;
 using Tdmu.Advisor.Api.Infrastructure.Gemini.Live;
@@ -33,6 +34,9 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     /// <summary>false (mặc định): thay IGeminiClient bằng <see cref="Gemini"/> và ILiveClient bằng <see cref="Live"/>. true: giữ GeminiRestClient và GenAiLiveClient thật
     /// (chỉ dùng cho smoke test <c>GeminiLive</c>, xem <see cref="RealGeminiApiFactory"/>).</summary>
+    /// <summary>Đồng hồ giả thay cho TimeProvider (khởi tạo bằng giờ thật); test tua bằng <c>Clock.Advance</c>.</summary>
+    public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
+
     public virtual bool UseRealGemini => false;
 
     public async Task InitializeAsync() => await _db.StartAsync();
@@ -62,6 +66,8 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             services.AddSingleton<IGeminiClient>(Gemini);
             services.RemoveAll<ILiveClient>();
             services.AddSingleton<ILiveClient>(Live);
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(Clock);
         });
     }
 
@@ -70,6 +76,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         Gemini.Reset();
         Live.Reset();
+        Clock.SetUtcNow(DateTimeOffset.UtcNow);
         await using var conn = new NpgsqlConnection(_db.GetConnectionString());
         await conn.OpenAsync();
         if (_respawner is null)

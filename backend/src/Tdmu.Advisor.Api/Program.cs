@@ -74,6 +74,9 @@ builder.Services.AddHttpClient<IGeminiClient, GeminiRestClient>(c => c.Timeout =
 builder.Services.Configure<Tdmu.Advisor.Api.Infrastructure.Gemini.Live.LiveOptions>(
     builder.Configuration.GetSection(Tdmu.Advisor.Api.Infrastructure.Gemini.Live.LiveOptions.Section));
 builder.Services.AddSingleton<Tdmu.Advisor.Api.Infrastructure.Gemini.Live.ILiveClient, Tdmu.Advisor.Api.Infrastructure.Gemini.Live.GenAiLiveClient>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<Tdmu.Advisor.Api.Features.Live.LiveConcurrencyGate>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Live.LiveBudget>();
 
 builder.Services.AddIdentityCore<IdentityUser>(o =>
     {

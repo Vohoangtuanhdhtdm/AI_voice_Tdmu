@@ -26,6 +26,7 @@ public class AdvisorDbContext(DbContextOptions<AdvisorDbContext> options) : Iden
     public DbSet<Conversation> Conversation => Set<Conversation>();
     public DbSet<Message> Message => Set<Message>();
     public DbSet<Ticket> Ticket => Set<Ticket>();
+    public DbSet<Tdmu.Advisor.Api.Features.Live.LiveSessionRecord> LiveSession => Set<Tdmu.Advisor.Api.Features.Live.LiveSessionRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -35,5 +36,6 @@ public class AdvisorDbContext(DbContextOptions<AdvisorDbContext> options) : Iden
         modelBuilder.HasPostgresExtension("pg_trgm");
         KbModelConfiguration.Configure(modelBuilder);
         ConversationModelConfiguration.Configure(modelBuilder);
+        Tdmu.Advisor.Api.Features.Live.LiveSessionModelConfiguration.Configure(modelBuilder);
     }
 }

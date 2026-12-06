@@ -1289,6 +1289,45 @@ namespace Tdmu.Advisor.Api.Infrastructure.Migrations
                     b.ToTable("to_hop", (string)null);
                 });
 
+            modelBuilder.Entity("Tdmu.Advisor.Api.Features.Live.LiveSessionRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("BatDau")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("bat_dau");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<DateTime?>("KetThuc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ket_thuc");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("model");
+
+                    b.Property<int>("SoGiay")
+                        .HasColumnType("integer")
+                        .HasColumnName("so_giay");
+
+                    b.HasKey("Id")
+                        .HasName("pk_live_session");
+
+                    b.HasIndex("BatDau")
+                        .HasDatabaseName("ix_live_session_bat_dau");
+
+                    b.HasIndex("ConversationId")
+                        .HasDatabaseName("ix_live_session_conversation_id");
+
+                    b.ToTable("live_session", (string)null);
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
@@ -1471,6 +1510,16 @@ namespace Tdmu.Advisor.Api.Infrastructure.Migrations
                         .HasForeignKey("ReleaseId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_to_hop_release_release_id");
+                });
+
+            modelBuilder.Entity("Tdmu.Advisor.Api.Features.Live.LiveSessionRecord", b =>
+                {
+                    b.HasOne("Tdmu.Advisor.Api.Features.Conversations.Conversation", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_live_session_conversation_conversation_id");
                 });
 #pragma warning restore 612, 618
         }
