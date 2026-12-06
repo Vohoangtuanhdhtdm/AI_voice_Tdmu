@@ -43,7 +43,8 @@ export function autoMount(script: HTMLOrSVGScriptElement | null = document.curre
   }
 }
 
-// Tự chạy khi được nạp bằng <script>; trong test thì gọi autoMount/mount trực tiếp.
-if (import.meta.env.MODE !== "test") {
+// Chỉ bản build (IIFE nạp bằng <script>) tự chạy. Dev (index.html) và test gọi mount/autoMount trực tiếp,
+// vì module script không có document.currentScript.
+if (import.meta.env.PROD) {
   autoMount();
 }

@@ -8,6 +8,9 @@
   <body>
     <h1>Trang dev của widget</h1>
     <p>Widget được nạp từ mã nguồn; API mặc định http://localhost:5110.</p>
-    <script type="module" src="/src/main.tsx" data-api="http://localhost:5110"></script>
+    <script type="module">
+      import { mount } from "/src/main.tsx";
+      mount("http://localhost:5110");
+    </script>
   </body>
 </html>
