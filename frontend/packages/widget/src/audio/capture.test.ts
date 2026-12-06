@@ -40,4 +40,32 @@ describe("startMicCapture", () => {
     expect(track.stop).toHaveBeenCalledTimes(1);
     expect(revoke).toHaveBeenCalledWith("blob:x");
   });
+
+  it("Capture_loads_worklet_once_per_context_across_restarts", async () => {
+    const track = { stop: vi.fn() };
+    stubMedia(() => Promise.resolve({ getTracks: () => [track] }));
+    URL.createObjectURL = vi.fn(() => "blob:y");
+    URL.revokeObjectURL = vi.fn();
+    class FakeNode {
+      port: { onmessage: unknown } = { onmessage: null };
+      connect = vi.fn();
+      disconnect = vi.fn();
+    }
+    vi.stubGlobal("AudioWorkletNode", FakeNode);
+    const addModule = vi.fn(() => Promise.resolve());
+    const node = () => ({ connect: vi.fn(), disconnect: vi.fn(), gain: { value: 1 } });
+    const fake = {
+      sampleRate: 48000,
+      destination: {},
+      audioWorklet: { addModule },
+      createMediaStreamSource: node,
+      createGain: node,
+    } as unknown as AudioContext;
+    const first = await startMicCapture(fake, () => {});
+    await first.stop();
+    const second = await startMicCapture(fake, () => {});
+    await second.stop();
+    expect(addModule).toHaveBeenCalledTimes(1);
+    expect(track.stop).toHaveBeenCalledTimes(2);
+  });
 });

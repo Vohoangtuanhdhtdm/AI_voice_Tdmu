@@ -29,6 +29,24 @@ class TdmuMicCapture extends AudioWorkletProcessor {
 registerProcessor("${WORKLET_NAME}", TdmuMicCapture);
 `;
 
+/** Mỗi AudioContext chỉ nạp worklet một lần (registerProcessor trùng tên sẽ ném NotSupportedError). */
+const moduleLoads = new WeakMap<AudioContext, Promise<void>>();
+
+function loadWorklet(ctx: AudioContext): Promise<void> {
+  let p = moduleLoads.get(ctx);
+  if (!p) {
+    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "application/javascript" }));
+    p = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    moduleLoads.set(ctx, p);
+    // Nạp lỗi thì bỏ khỏi cache để lần sau thử lại.
+    const cached = p;
+    cached.catch(() => {
+      if (moduleLoads.get(ctx) === cached) moduleLoads.delete(ctx);
+    });
+  }
+  return p;
+}
+
 /**
  * Ánh xạ lỗi getUserMedia:
  * NotAllowedError/SecurityError -> tu_choi; NotFoundError -> khong_co_mic;
@@ -75,12 +93,7 @@ export async function startMicCapture(
   };
 
   try {
-    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "application/javascript" }));
-    try {
-      await ctx.audioWorklet.addModule(url);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    await loadWorklet(ctx);
     source = ctx.createMediaStreamSource(stream);
     node = new AudioWorkletNode(ctx, WORKLET_NAME);
     const down = new Downsampler(ctx.sampleRate);
