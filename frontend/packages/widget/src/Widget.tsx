@@ -1,6 +1,6 @@
 import { useCallback, useState } from "preact/hooks";
 import type { JSX } from "preact";
-import { ChatView } from "./chat/ChatView";
+import { ChatView, type ChatMessage } from "./chat/ChatView";
 import { VoiceView } from "./voice/VoiceView";
 import { getConversationId, setConversationId as storeConversationId } from "./storage";
 
@@ -16,6 +16,9 @@ export function Widget(props: {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<WidgetTab>("chat");
   const [conversationId, setConversationIdState] = useState<string | null>(() => getConversationId());
+
+  // Lịch sử chat giữ ở đây để sống qua chuyển tab và đóng/mở khung (ChatView bị unmount).
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
 
   const onConversationId = useCallback((id: string) => {
     setConversationIdState(id);
@@ -49,7 +52,13 @@ export function Widget(props: {
       </div>
       <div class="body" role="tabpanel" id={`tdmu-panel-${tab}`} aria-labelledby={`tdmu-tab-${tab}`}>
         {tab === "chat" ? (
-          <ChatView apiBase={props.apiBase} conversationId={conversationId} onConversationId={onConversationId} />
+          <ChatView
+            apiBase={props.apiBase}
+            conversationId={conversationId}
+            onConversationId={onConversationId}
+            seed={chatMessages}
+            onMessagesChange={setChatMessages}
+          />
         ) : (
           <VoiceView
             apiBase={props.apiBase}

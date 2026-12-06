@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@tdmu/chat-sse": "workspace:*",
     "preact": "10.29.8"
   },
   "devDependencies": {
@@ -17,6 +18,7 @@
     "@testing-library/jest-dom": "^6",
     "@testing-library/preact": "3.2.6",
     "jsdom": "^25",
+    "msw": "^2",
     "typescript": "^5",
     "vite": "^5",
     "vitest": "^2"
