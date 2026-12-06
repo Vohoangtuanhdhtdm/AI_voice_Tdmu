@@ -10,6 +10,7 @@ using Tdmu.Advisor.Api.Features.Agent.Chat;
 using Tdmu.Advisor.Api.Features.Agent.Tools;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Query;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Seed;
+using Tdmu.Advisor.Api.Features.Live;
 using Tdmu.Advisor.Api.Infrastructure.Auth;
 using Tdmu.Advisor.Api.Infrastructure.Gemini;
 
@@ -36,6 +37,7 @@ builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Agent.Chat.ChatOrchestrator
 builder.Services.AddScoped<Tdmu.Advisor.Api.Features.KnowledgeBase.Import.ImportService>();
 builder.Services.AddSingleton<Tdmu.Advisor.Api.Infrastructure.Storage.IFileStore, Tdmu.Advisor.Api.Infrastructure.Storage.LocalFileStore>();
 var chatPermits = builder.Configuration.GetValue<int?>("RateLimit:ChatPermitsPerMinute") ?? 20;
+var livePermits = builder.Configuration.GetValue<int?>("RateLimit:LivePermitsPerMinute") ?? 10;
 var permits = builder.Configuration.GetValue<int?>("RateLimit:PublicPermitsPerMinute") ?? 60;
 builder.Services.AddRateLimiter(o =>
 {
@@ -46,6 +48,9 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(Tdmu.Advisor.Api.Features.Agent.Chat.ChatEndpoints.RateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = chatPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy(Tdmu.Advisor.Api.Features.Live.LiveEndpoints.RateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = livePermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 var dataSourceBuilder = new NpgsqlDataSourceBuilder(builder.Configuration.GetConnectionString("Default"));
 dataSourceBuilder.UseVector();
@@ -77,6 +82,7 @@ builder.Services.AddSingleton<Tdmu.Advisor.Api.Infrastructure.Gemini.Live.ILiveC
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<Tdmu.Advisor.Api.Features.Live.LiveConcurrencyGate>();
 builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Live.LiveBudget>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Live.LiveSessionRunner>();
 
 builder.Services.AddIdentityCore<IdentityUser>(o =>
     {
@@ -164,6 +170,7 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -173,6 +180,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 app.MapAuthEndpoints();
 app.MapPublicEndpoints();
 app.MapChatEndpoints();
+app.MapLiveEndpoints();
 
 app.Run();
 

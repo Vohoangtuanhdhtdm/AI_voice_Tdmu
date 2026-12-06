@@ -35,25 +35,7 @@ public class ChatEndpointTests(ApiFactory f)
         return list;
     }
 
-    private static async Task<Guid> Create(HttpClient c, string slug, object body)
-    {
-        var res = await c.PostAsJsonAsync($"/api/admin/kb/{slug}", body);
-        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        return (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("logicalId").GetGuid();
-    }
-
-    private async Task<HttpClient> SeedAsync(bool publish = true)
-    {
-        await f.ResetDatabaseAsync();
-        var c = await AuthHelper.AdminClientAsync(f);
-        await Create(c, "mua-tuyen-sinh", new { nam = 2026, laHienTai = true });
-        var cntt = await Create(c, "nganh", new { maNganh = "7480201", ten = "Công nghệ thông tin", tenGoiKhac = new[] { "CNTT" } });
-        var thpt = await Create(c, "phuong-thuc", new { ma = "THPT", ten = "Xét điểm thi tốt nghiệp THPT", thangDiem = 30 });
-        await Create(c, "diem-chuan", new { nganhLid = cntt, nam = 2026, phuongThucLid = thpt, diem = 21.5, nguonTen = "Thông báo điểm chuẩn 2026", nguonUrl = "https://x.test/dc" });
-        if (publish)
-            Assert.Equal(HttpStatusCode.Created, (await c.PostAsJsonAsync("/api/admin/releases", new { ghiChu = "x" })).StatusCode);
-        return c;
-    }
+    private Task<HttpClient> SeedAsync(bool publish = true) => KbSeed.SeedReleaseAsync(f, publish);
 
     private static JsonObject Text(string t) => new() { ["text"] = t };
     private static GeminiChunk Chunk(params JsonObject[] parts) => new(parts, null);

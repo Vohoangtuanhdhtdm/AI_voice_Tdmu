@@ -21,6 +21,9 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public const string AdminEmail = "admin@test.local";
     public const string AdminPassword = "Admin#Test123";
 
+    /// <summary>Origin duy nhất trong <c>Cors:AllowedOrigins</c> của môi trường test.</summary>
+    public const string AllowedOrigin = "https://demo.example";
+
     private Respawner? _respawner;
 
     /// <summary>Thư mục tạm chứa file tải lên (Storage:Root) của factory này.</summary>
@@ -57,6 +60,8 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Auth:SeedAdminPassword", AdminPassword);
         builder.UseSetting("RateLimit:PublicPermitsPerMinute", "100000");
         builder.UseSetting("RateLimit:ChatPermitsPerMinute", "100000");
+        builder.UseSetting("RateLimit:LivePermitsPerMinute", "100000");
+        builder.UseSetting("Cors:AllowedOrigins:0", AllowedOrigin);
         builder.UseSetting("Storage:Root", StorageRoot);
         builder.UseSetting("Ingestion:Enabled", "false");
         if (UseRealGemini) return;

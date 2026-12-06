@@ -23,6 +23,11 @@ public class ConversationStore(AdvisorDbContext db)
         return c;
     }
 
+    /// <summary>Ghi nhận người dùng đã đồng ý cho Google xử lý giọng nói (khi phiên Live bắt đầu).</summary>
+    public Task SetVoiceConsentAsync(Guid conversationId, CancellationToken ct) =>
+        db.Set<Conversation>().Where(c => c.Id == conversationId)
+            .ExecuteUpdateAsync(u => u.SetProperty(c => c.DongYGiongNoi, true), ct);
+
     public async Task<IReadOnlyList<Message>> RecentAsync(Guid conversationId, int turns, CancellationToken ct)
     {
         var latest = await db.Set<Message>().AsNoTracking()
