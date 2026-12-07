@@ -1,6 +1,8 @@
-# Tdmu.Advisor – Frontend (Kế hoạch 2–3: trang quản trị)
+# Tdmu.Advisor – Frontend (Kế hoạch 2–4: trang quản trị và widget)
 
 Trang quản trị cho cán bộ tuyển sinh, viết bằng React + TypeScript + Ant Design, nằm trong `frontend/apps/admin`. Trang này gọi API .NET ở `backend/` qua đường dẫn `/api`.
+
+Widget nhúng cho website của Trường (`advisor-widget.js`, Preact, tab Chat và tab Nói) nằm trong `frontend/packages/widget`. Xem [`packages/widget/README.md`](packages/widget/README.md) để biết thẻ nhúng, cấu hình CORS, yêu cầu HTTPS cho micro, test e2e và danh sách kiểm tra thủ công trên iOS Safari.
 
 ## 1. Cài đặt công cụ
 
@@ -36,8 +38,10 @@ VITE_API_TARGET=http://localhost:7476 pnpm -C frontend dev
 ```bash
 pnpm -C frontend typecheck   # kiểm tra kiểu TypeScript
 pnpm -C frontend test        # test đơn vị (Vitest + Testing Library, MSW)
-pnpm -C frontend build       # typecheck rồi build production ra apps/admin/dist
+pnpm -C frontend build       # typecheck rồi build production ra apps/admin/dist và packages/widget/dist
 pnpm -C frontend/apps/admin e2e   # test end-to-end (Playwright), xem bên dưới
+pnpm -C frontend/packages/widget e2e    # e2e của widget (không cần backend)
+pnpm -C frontend/packages/widget size   # build widget rồi kiểm tra advisor-widget.js ≤ 120 KB (thô)
 ```
 
 Test end-to-end chạy trên backend .NET và PostgreSQL thật, cần Docker để chạy Postgres. Hướng dẫn chi tiết, biến môi trường và cách dùng Chromium có sẵn nằm trong [`frontend/apps/admin/e2e/README.md`](apps/admin/e2e/README.md).

@@ -18,6 +18,6 @@ export default defineConfig({
     setupFiles: ["./vitest.setup.ts"],
     // Xử lý CSS thật để widget.css?inline có nội dung trong test.
     css: true,
-    exclude: ["**/node_modules/**", "**/dist/**"],
+    exclude: ["e2e/**", "**/node_modules/**", "**/dist/**"],
   },
 });
