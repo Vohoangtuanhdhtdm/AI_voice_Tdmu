@@ -84,7 +84,9 @@ public class ConversationQueries(AdvisorDbContext db)
 
     public async Task<TicketList> ListTicketsAsync(string? trangThai, int page, int pageSize, CancellationToken ct)
     {
-        var q = db.Set<Ticket>().AsNoTracking();
+        // Ticket tạo trong Hỏi thử (hội thoại LaHoiThu) không hiện cho admin: không có hội thoại để xem lại.
+        var q = db.Set<Ticket>().AsNoTracking()
+            .Where(t => t.ConversationId == null || !db.Set<Conversation>().Any(c => c.Id == t.ConversationId && c.LaHoiThu));
         if (!string.IsNullOrWhiteSpace(trangThai)) q = q.Where(t => t.TrangThai == trangThai);
         var total = await q.CountAsync(ct);
         var items = await q

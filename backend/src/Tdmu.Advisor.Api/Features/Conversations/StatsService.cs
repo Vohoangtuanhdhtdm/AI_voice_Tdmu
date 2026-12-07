@@ -17,7 +17,7 @@ public record StatsView(string Tu, string Den, int TongHoiThoai, IReadOnlyList<D
     double PhutLiveTrongKhoang, double PhutLiveHomNay, int NganSachPhutNgay);
 
 /// <summary>Thống kê dashboard; chỉ tính hội thoại thật (LaHoiThu = false) có BatDau nằm trong khoảng [start, end).</summary>
-public class StatsService(AdvisorDbContext db, TimeProvider clock, IOptions<LiveOptions> live)
+public class StatsService(AdvisorDbContext db, LiveBudget budget, IOptions<LiveOptions> live)
 {
     private const int MaxTopics = 10;
     private const int MaxUnanswered = 20;
@@ -81,10 +81,8 @@ public class StatsService(AdvisorDbContext db, TimeProvider clock, IOptions<Live
 
         var liveQ = db.Set<LiveSessionRecord>().AsNoTracking()
             .Join(db.Set<Conversation>().Where(c => !c.LaHoiThu), s => s.ConversationId, c => c.Id, (s, _) => s);
-        var todayStart = VietnamDateRange.TodayVn(clock);
-        VietnamDateRange.TryParse(todayStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), null, todayStart, 1, out var today);
-        var secRange = await liveQ.Where(s => s.BatDau >= startUtc && s.BatDau < endUtc).SumAsync(s => (long)s.SoGiay, ct);
-        var secToday = await liveQ.Where(s => s.BatDau >= today.StartUtc && s.BatDau < today.EndUtc).SumAsync(s => (long)s.SoGiay, ct);
+        var secRange = await liveQ.Where(s => s.KetThuc != null && s.BatDau >= startUtc && s.BatDau < endUtc).SumAsync(s => (long)s.SoGiay, ct);
+        var secToday = await budget.UsedSecondsTodayAsync(ct);
 
         return new StatsView(
             tu.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), den.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),

@@ -64,6 +64,19 @@ public class ConversationRetentionTests(ApiFactory f)
     }
 
     [Fact]
+    public async Task Purge_keeps_conversation_exactly_at_cutoff()
+    {
+        await f.ResetDatabaseAsync();
+        var now = new DateTimeOffset(2027, 6, 15, 0, 0, 0, TimeSpan.Zero);
+        var atCutoff = Conv(new DateTime(2026, 6, 15, 0, 0, 0, DateTimeKind.Utc));
+        var justBefore = Conv(new DateTime(2026, 6, 14, 23, 59, 59, DateTimeKind.Utc));
+        await SeedAsync(db => db.AddRange(atCutoff, justBefore));
+
+        Assert.Equal(1, await PurgeAsync(now, Cfg(("Conversations:RetentionMonths", "12"))));
+        Assert.Equal([atCutoff.Id], await QueryAsync(db => db.Set<Conversation>().Select(c => c.Id).ToListAsync()));
+    }
+
+    [Fact]
     public async Task Purge_keeps_tickets_and_nulls_conversation()
     {
         await f.ResetDatabaseAsync();

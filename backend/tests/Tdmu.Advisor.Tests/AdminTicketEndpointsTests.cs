@@ -47,6 +47,19 @@ public class AdminTicketEndpointsTests(ApiFactory f)
     }
 
     [Fact]
+    public async Task Tickets_on_playground_conversation_are_not_listed_or_counted()
+    {
+        await f.ResetDatabaseAsync();
+        var play = new Conversation { Id = Guid.NewGuid(), BatDau = Base, LaHoiThu = true };
+        var real = new Conversation { Id = Guid.NewGuid(), BatDau = Base };
+        var onPlay = Tk("moi", Base, play.Id); var onReal = Tk("moi", Base.AddHours(1), real.Id); var orphan = Tk("moi", Base.AddHours(2));
+        await SeedAsync(db => db.AddRange(play, real, onPlay, onReal, orphan));
+        var list = await ListAsync();
+        Assert.Equal(2, list.GetProperty("total").GetInt32());
+        Assert.Equal([orphan.Id, onReal.Id], Ids(list));
+    }
+
+    [Fact]
     public async Task Tickets_sorted_by_status_then_newest()
     {
         await f.ResetDatabaseAsync();

@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Tdmu.Advisor.Api.Features.Conversations;
 using Tdmu.Advisor.Api.Features.Live;
 using Tdmu.Advisor.Api.Infrastructure;
+using Tdmu.Advisor.Api.Infrastructure.Gemini.Live;
 using Tdmu.Advisor.Tests.Infrastructure;
 
 namespace Tdmu.Advisor.Tests;
@@ -13,13 +14,24 @@ namespace Tdmu.Advisor.Tests;
 [Collection("api")]
 public class StatsEndpointTests(ApiFactory f)
 {
-    private static readonly DateTimeOffset Now = new(2027, 1, 15, 5, 0, 0, TimeSpan.Zero); // 12:00 giờ VN
-    private static readonly DateTime Day = new(2027, 1, 12, 3, 0, 0, DateTimeKind.Utc);
+    // Mọi ngày suy ra từ đồng hồ dùng chung: chỉ đẩy tiến tới 12:00 giờ VN kế tiếp (không bao giờ lùi).
+    private DateTimeOffset Now;
+    private DateOnly TodayVn;
+    private DateTime Day => VnNoonUtc(TodayVn.AddDays(-3)).UtcDateTime;
+    private static string D(DateOnly d) => d.ToString("yyyy-MM-dd");
+
+    private static DateTimeOffset VnNoonUtc(DateOnly d) => new DateTimeOffset(d.Year, d.Month, d.Day, 5, 0, 0, TimeSpan.Zero);
 
     private async Task ResetAsync()
     {
         await f.ResetDatabaseAsync();
-        if (f.Clock.GetUtcNow() < Now) f.Clock.SetUtcNow(Now);
+        var now = f.Clock.GetUtcNow();
+        var today = VietnamDateRange.TodayVn(f.Clock);
+        var noon = VnNoonUtc(today);
+        if (noon < now) noon = VnNoonUtc(today.AddDays(1));
+        f.Clock.SetUtcNow(noon);
+        Now = noon;
+        TodayVn = VietnamDateRange.TodayVn(f.Clock);
     }
 
     private async Task SeedAsync(Action<AdvisorDbContext> seed)
@@ -40,7 +52,7 @@ public class StatsEndpointTests(ApiFactory f)
             ToolCalls = toolCalls is null ? null : JsonNode.Parse(toolCalls),
         };
 
-    private static Ticket Tk(Guid conv) =>
+    private Ticket Tk(Guid conv) =>
         new() { Id = Guid.NewGuid(), ConversationId = conv, HoTen = "An", LienHe = "0912345678", LyDo = "Cần tư vấn", TaoLuc = Day };
 
     private async Task<JsonElement> StatsAsync(string query = "")
@@ -69,9 +81,9 @@ public class StatsEndpointTests(ApiFactory f)
         var days = s.GetProperty("hoiThoaiTheoNgay").EnumerateArray().ToList();
         Assert.Equal(30, days.Count);
         Assert.All(days, d => { Assert.Equal(0, d.GetProperty("chat").GetInt32()); Assert.Equal(0, d.GetProperty("live").GetInt32()); });
-        Assert.Equal("2027-01-15", days[^1].GetProperty("ngay").GetString());
-        Assert.Equal("2026-12-17", days[0].GetProperty("ngay").GetString());
-        Assert.Equal("2027-01-15", s.GetProperty("den").GetString());
+        Assert.Equal(D(TodayVn), days[^1].GetProperty("ngay").GetString());
+        Assert.Equal(D(TodayVn.AddDays(-29)), days[0].GetProperty("ngay").GetString());
+        Assert.Equal(D(TodayVn), s.GetProperty("den").GetString());
         Assert.Equal(0, s.GetProperty("chuDeHayHoi").GetArrayLength());
         Assert.Equal(0, s.GetProperty("cauChuaTraLoiDuoc").GetArrayLength());
     }
@@ -80,16 +92,20 @@ public class StatsEndpointTests(ApiFactory f)
     public async Task Stats_groups_days_in_vietnam_time()
     {
         await ResetAsync();
+        var d10 = TodayVn.AddDays(-5);
+        var d11 = d10.AddDays(1);
+        // 16:30Z = 23:30 VN cùng ngày d10; 17:30Z = 00:30 VN ngày d11.
+        var boundary = new DateTime(d10.Year, d10.Month, d10.Day, 0, 0, 0, DateTimeKind.Utc);
         await SeedAsync(db => db.AddRange(
-            Conv(new DateTime(2027, 1, 10, 16, 30, 0, DateTimeKind.Utc), "chat"),
-            Conv(new DateTime(2027, 1, 10, 17, 30, 0, DateTimeKind.Utc), "live")));
-        var s = await StatsAsync("?tu=2027-01-09&den=2027-01-12");
+            Conv(boundary.AddHours(16).AddMinutes(30), "chat"),
+            Conv(boundary.AddHours(17).AddMinutes(30), "live")));
+        var s = await StatsAsync($"?tu={D(d10.AddDays(-1))}&den={D(d10.AddDays(2))}");
         var days = s.GetProperty("hoiThoaiTheoNgay").EnumerateArray().ToDictionary(d => d.GetProperty("ngay").GetString()!);
         Assert.Equal(4, days.Count);
-        Assert.Equal(1, days["2027-01-10"].GetProperty("chat").GetInt32());
-        Assert.Equal(0, days["2027-01-10"].GetProperty("live").GetInt32());
-        Assert.Equal(0, days["2027-01-11"].GetProperty("chat").GetInt32());
-        Assert.Equal(1, days["2027-01-11"].GetProperty("live").GetInt32());
+        Assert.Equal(1, days[D(d10)].GetProperty("chat").GetInt32());
+        Assert.Equal(0, days[D(d10)].GetProperty("live").GetInt32());
+        Assert.Equal(0, days[D(d11)].GetProperty("chat").GetInt32());
+        Assert.Equal(1, days[D(d11)].GetProperty("live").GetInt32());
         Assert.Equal(2, s.GetProperty("tongHoiThoai").GetInt32());
     }
 
@@ -145,15 +161,37 @@ public class StatsEndpointTests(ApiFactory f)
     public async Task Stats_live_minutes()
     {
         await ResetAsync();
-        var today = Conv(new DateTime(2027, 1, 15, 3, 0, 0, DateTimeKind.Utc), "live");
-        var yesterday = Conv(new DateTime(2027, 1, 14, 3, 0, 0, DateTimeKind.Utc), "live");
+        var yDay = TodayVn.AddDays(-1);
+        var today = Conv(Now.UtcDateTime.AddHours(-2), "live");
+        var yesterday = Conv(VnNoonUtc(yDay).UtcDateTime, "live");
         await SeedAsync(db => db.AddRange(today, yesterday,
-            new LiveSessionRecord { Id = Guid.NewGuid(), ConversationId = today.Id, Model = "m", BatDau = today.BatDau, SoGiay = 90 },
-            new LiveSessionRecord { Id = Guid.NewGuid(), ConversationId = yesterday.Id, Model = "m", BatDau = yesterday.BatDau, SoGiay = 30 }));
-        var s = await StatsAsync("?tu=2027-01-14&den=2027-01-15");
+            new LiveSessionRecord { Id = Guid.NewGuid(), ConversationId = today.Id, Model = "m", BatDau = today.BatDau, KetThuc = today.BatDau.AddSeconds(90), SoGiay = 90 },
+            new LiveSessionRecord { Id = Guid.NewGuid(), ConversationId = yesterday.Id, Model = "m", BatDau = yesterday.BatDau, KetThuc = yesterday.BatDau.AddSeconds(30), SoGiay = 30 }));
+        var s = await StatsAsync($"?tu={D(yDay)}&den={D(TodayVn)}");
         Assert.Equal(2.0, s.GetProperty("phutLiveTrongKhoang").GetDouble());
         Assert.Equal(1.5, s.GetProperty("phutLiveHomNay").GetDouble());
         Assert.Equal(300, s.GetProperty("nganSachPhutNgay").GetInt32());
+    }
+
+    [Fact]
+    public async Task Stats_live_today_matches_budget_open_and_playground()
+    {
+        await ResetAsync();
+        var closed = Conv(Now.UtcDateTime.AddHours(-3), "live");
+        var play = Conv(Now.UtcDateTime.AddHours(-2), "live", hoiThu: true);
+        var open = Conv(Now.UtcDateTime.AddSeconds(-120), "live");
+        var tooLong = Conv(Now.UtcDateTime.AddHours(-1), "live"); // mở quá lâu: bị chặn ở MaxSessionMinutes
+        await SeedAsync(db => db.AddRange(closed, play, open, tooLong,
+            new LiveSessionRecord { Id = Guid.NewGuid(), ConversationId = closed.Id, Model = "m", BatDau = closed.BatDau, KetThuc = closed.BatDau.AddSeconds(60), SoGiay = 60 },
+            new LiveSessionRecord { Id = Guid.NewGuid(), ConversationId = play.Id, Model = "m", BatDau = play.BatDau, KetThuc = play.BatDau.AddSeconds(30), SoGiay = 30 },
+            new LiveSessionRecord { Id = Guid.NewGuid(), ConversationId = open.Id, Model = "m", BatDau = open.BatDau },
+            new LiveSessionRecord { Id = Guid.NewGuid(), ConversationId = tooLong.Id, Model = "m", BatDau = tooLong.BatDau }));
+        var cap = f.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<LiveOptions>>().Value.MaxSessionMinutes * 60;
+        var s = await StatsAsync();
+        var expected = Math.Round((60 + 30 + 120 + cap) / 60.0, 1);
+        Assert.Equal(expected, s.GetProperty("phutLiveHomNay").GetDouble());
+        // Khoảng thống kê: chỉ phiên đã đóng của hội thoại thật.
+        Assert.Equal(1.0, s.GetProperty("phutLiveTrongKhoang").GetDouble());
     }
 
     [Theory]

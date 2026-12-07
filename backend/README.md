@@ -182,8 +182,8 @@ Tất cả nằm dưới `/api/admin` (role `Admin`). Tham số ngày `tu`, `den
 | API | Ý nghĩa |
 | --- | --- |
 | `GET /api/admin/conversations` | Danh sách hội thoại, trả `{ items, total }`. Lọc: `tu`, `den`, `kenh` (`chat` hoặc `live`), `danhGiaXau`, `khongTimThay`, `page`, `pageSize`. |
-| `GET /api/admin/conversations/{id}` | Chi tiết một hội thoại: các tin nhắn, tool đã gọi, trích dẫn, đánh giá. |
-| `GET /api/admin/tickets` | Danh sách ticket "gặp cán bộ tư vấn" (lọc `trangThai` = `moi` / `dang_xu_ly` / `xong`, kèm `page`, `pageSize`); liên hệ đầy đủ chỉ xuất hiện ở đây. |
+| `GET /api/admin/conversations/{id}` | Chi tiết một hội thoại: các tin nhắn (kèm tool đã gọi, đánh giá, cờ lỗi) và các ticket của hội thoại đó (kèm `lienHe` đầy đủ). |
+| `GET /api/admin/tickets` | Danh sách ticket "gặp cán bộ tư vấn" (lọc `trangThai` = `moi` / `dang_xu_ly` / `xong`, kèm `page`, `pageSize`); liên hệ đầy đủ (`lienHe`) có ở đây và trong `tickets[]` của chi tiết hội thoại, không có ở nơi nào khác. Ticket tạo trong "Hỏi thử" không được liệt kê. |
 | `PATCH /api/admin/tickets/{id}` | Đổi trạng thái ticket, body `{ "trangThai": "moi" | "dang_xu_ly" | "xong" }`. |
 | `GET /api/admin/thong-ke` | Số liệu dashboard theo `tu`, `den`: tổng hội thoại, số hội thoại theo ngày và kênh, tool được gọi nhiều, câu hỏi chưa trả lời được. Tỉ lệ là `null` khi chưa có dữ liệu. |
 
