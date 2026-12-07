@@ -6,7 +6,7 @@ public static class PublicEndpoints
 
     public static void MapPublicEndpoints(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/public").RequireRateLimiting(RateLimitPolicy);
+        var g = app.MapGroup("/api/public").RequireRateLimiting(RateLimitPolicy).RequireCors(Tdmu.Advisor.Api.Infrastructure.Http.CorsSetup.WidgetPolicy);
 
         g.MapGet("/nganh", async (IKnowledgeQuery q, CancellationToken ct) =>
         {

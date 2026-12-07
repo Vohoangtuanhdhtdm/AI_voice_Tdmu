@@ -10,8 +10,8 @@ import { entityConfigs } from "./entityConfigs";
 import { authStore } from "../auth/authStore";
 import { KB_SLUGS, KB_TITLES, type KbSlug } from "../layout/navigation";
 
-// antd Modal/Select/DatePicker trong jsdom chậm: nới timeout chỉ cho file này.
-vi.setConfig({ testTimeout: 20000 });
+// antd Modal/Select/DatePicker trong jsdom chậm (trên runner CI 2 nhân có lúc >20 s): nới timeout chỉ cho file này.
+vi.setConfig({ testTimeout: 60000 });
 
 const NGANH = { logicalId: "n1", maNganh: "7480201", ten: "Công nghệ thông tin" };
 const PT = { logicalId: "p1", ten: "thi THPT" };

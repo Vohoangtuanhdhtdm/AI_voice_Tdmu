@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - run: dotnet test backend --configuration Release
+      - run: dotnet test backend --configuration Release --filter "Category!=GeminiLive"
 
   frontend:
     runs-on: ubuntu-latest
@@ -69,4 +69,14 @@ jobs:
         with:
           name: playwright-test-results
           path: frontend/apps/admin/test-results
+          if-no-files-found: ignore
+      # Widget: e2e không cần backend (API và /ws/live được giả trong test), rồi kiểm tra kích thước bản build.
+      - run: pnpm -C frontend/packages/widget exec playwright install chromium
+      - run: pnpm -C frontend/packages/widget e2e
+      - run: pnpm -C frontend/packages/widget size
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: widget-playwright-test-results
+          path: frontend/packages/widget/test-results
           if-no-files-found: ignore

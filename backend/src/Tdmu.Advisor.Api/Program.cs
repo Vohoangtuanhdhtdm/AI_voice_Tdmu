@@ -6,9 +6,15 @@ using Npgsql;
 using Tdmu.Advisor.Api.Infrastructure;
 using Tdmu.Advisor.Api.Infrastructure.Auditing;
 using System.Threading.RateLimiting;
+using Tdmu.Advisor.Api.Features.Agent.Chat;
+using Tdmu.Advisor.Api.Features.Agent.Tools;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Query;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Seed;
+using Tdmu.Advisor.Api.Features.Live;
 using Tdmu.Advisor.Api.Infrastructure.Auth;
+using Tdmu.Advisor.Api.Infrastructure.Gemini;
+using Tdmu.Advisor.Api.Infrastructure.Http;
+using Tdmu.Advisor.Api.Features.Conversations;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,7 +24,23 @@ builder.Services.AddScoped<AuditSuppression>();
 builder.Services.AddScoped<AuditInterceptor>();
 builder.Services.AddScoped<Tdmu.Advisor.Api.Features.KnowledgeBase.Releases.ReleaseService>();
 builder.Services.AddScoped<IKnowledgeQuery, KnowledgeQuery>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Agent.Search.IKnowledgeSearch, Tdmu.Advisor.Api.Features.Agent.Search.KnowledgeSearch>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Conversations.ConversationStore>();
+builder.Services.AddScoped<IAgentTool, TimNganhTool>();
+builder.Services.AddScoped<IAgentTool, TraDiemChuanTool>();
+builder.Services.AddScoped<IAgentTool, TraChiTieuTool>();
+builder.Services.AddScoped<IAgentTool, TraToHopTool>();
+builder.Services.AddScoped<IAgentTool, TraHocPhiTool>();
+builder.Services.AddScoped<IAgentTool, TraLichTuyenSinhTool>();
+builder.Services.AddScoped<IAgentTool, TimKiemTriThucTool>();
+builder.Services.AddScoped<IAgentTool, ChuyenTiepCanBoTool>();
+builder.Services.AddScoped<ToolRegistry>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Agent.Chat.ChatOrchestrator>();
 builder.Services.AddScoped<Tdmu.Advisor.Api.Features.KnowledgeBase.Import.ImportService>();
+builder.Services.AddSingleton<Tdmu.Advisor.Api.Infrastructure.Storage.IFileStore, Tdmu.Advisor.Api.Infrastructure.Storage.LocalFileStore>();
+var chatPermits = builder.Configuration.GetValue<int?>("RateLimit:ChatPermitsPerMinute") ?? 20;
+var livePermits = builder.Configuration.GetValue<int?>("RateLimit:LivePermitsPerMinute") ?? 10;
+var ticketPermits = builder.Configuration.GetValue<int?>("RateLimit:TicketPermitsPerMinute") ?? 5;
 var permits = builder.Configuration.GetValue<int?>("RateLimit:PublicPermitsPerMinute") ?? 60;
 builder.Services.AddRateLimiter(o =>
 {
@@ -26,7 +48,17 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(PublicEndpoints.RateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = permits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy(Tdmu.Advisor.Api.Features.Agent.Chat.ChatEndpoints.RateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = chatPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy(PublicConversationEndpoints.TicketRateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = ticketPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy(Tdmu.Advisor.Api.Features.Live.LiveEndpoints.RateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = livePermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
+builder.Services.AddWidgetCors(builder.Configuration);
 var dataSourceBuilder = new NpgsqlDataSourceBuilder(builder.Configuration.GetConnectionString("Default"));
 dataSourceBuilder.UseVector();
 var dataSource = dataSourceBuilder.Build();
@@ -40,6 +72,24 @@ builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOpt
 var auth = builder.Configuration.GetSection(AuthOptions.Section).Get<AuthOptions>() ?? new AuthOptions();
 if (auth.JwtKey.Length < 32)
     throw new InvalidOperationException("Auth:JwtKey phải có tối thiểu 32 ký tự (đặt qua biến môi trường hoặc user-secrets).");
+
+builder.Services.Configure<GeminiOptions>(builder.Configuration.GetSection(GeminiOptions.Section));
+builder.Services.Configure<EmbeddingOptions>(builder.Configuration.GetSection(EmbeddingOptions.Section));
+builder.Services.Configure<AgentOptions>(builder.Configuration.GetSection(AgentOptions.Section));
+builder.Services.Configure<RagOptions>(builder.Configuration.GetSection(RagOptions.Section));
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Ingestion.TextExtractor>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Ingestion.IngestionService>();
+if (builder.Configuration.GetValue<bool?>("Ingestion:Enabled") ?? true)
+    builder.Services.AddHostedService<Tdmu.Advisor.Api.Features.Ingestion.IngestionWorker>();
+// Hạn chờ do GeminiRestClient tự đặt theo từng request (Gemini:RequestTimeoutSeconds, Gemini:PdfTimeoutSeconds).
+builder.Services.AddHttpClient<IGeminiClient, GeminiRestClient>(c => c.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.Configure<Tdmu.Advisor.Api.Infrastructure.Gemini.Live.LiveOptions>(
+    builder.Configuration.GetSection(Tdmu.Advisor.Api.Infrastructure.Gemini.Live.LiveOptions.Section));
+builder.Services.AddSingleton<Tdmu.Advisor.Api.Infrastructure.Gemini.Live.ILiveClient, Tdmu.Advisor.Api.Infrastructure.Gemini.Live.GenAiLiveClient>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<Tdmu.Advisor.Api.Features.Live.LiveConcurrencyGate>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Live.LiveBudget>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Live.LiveSessionRunner>();
 
 builder.Services.AddIdentityCore<IdentityUser>(o =>
     {
@@ -127,6 +177,9 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
+app.UseRouting();
+app.UseCors(); // trước rate limiter và xác thực để preflight OPTIONS không bị chặn
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -135,6 +188,9 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
 app.MapAuthEndpoints();
 app.MapPublicEndpoints();
+app.MapChatEndpoints();
+app.MapLiveEndpoints();
+app.MapPublicConversationEndpoints();
 
 app.Run();
 
