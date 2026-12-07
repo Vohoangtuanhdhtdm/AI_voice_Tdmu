@@ -19,8 +19,8 @@ describe("ResultsPage", () => {
     );
     render(<ResultsPage />);
     const table = await screen.findByRole("table");
-    expect(within(table).getByRole("columnheader", { name: "hybrid-rag-tool" })).toBeInTheDocument();
-    expect(within(table).getByRole("columnheader", { name: "dense-only" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: /^hybrid-rag-tool/ })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: /^dense-only/ })).toBeInTheDocument();
     expect(within(table).getByText("90%")).toBeInTheDocument();
     expect(within(table).getAllByText("Đạt")).toHaveLength(2); // tyLeDung 0.9 + p50 1500
     expect(within(table).getByText("70%")).toBeInTheDocument();
@@ -36,6 +36,25 @@ describe("ResultsPage", () => {
     const chart = screen.getByRole("img", { name: /Độ trễ/ });
     expect(within(chart as unknown as HTMLElement).getByText(/2000 ms/)).toBeInTheDocument();
     expect(within(chart as unknown as HTMLElement).getByText(/3500 ms/)).toBeInTheDocument();
+  });
+
+  it("shows ngay (dd/MM/yyyy) so repeated runs of the same cauHinh are distinguishable", async () => {
+    server.use(
+      http.get(`${origin()}/results/index.json`, () => HttpResponse.json(["a.json", "b.json"])),
+      http.get(`${origin()}/results/a.json`, () =>
+        HttpResponse.json({ ngay: "2026-12-02", cauHinh: "hybrid", chiSo: { tyLeDung: 0.9, latencyP50Ms: 1500 } }),
+      ),
+      http.get(`${origin()}/results/b.json`, () =>
+        HttpResponse.json({ ngay: "2026-11-20", cauHinh: "hybrid", chiSo: { tyLeDung: 0.8, latencyP50Ms: 1800 } }),
+      ),
+    );
+    render(<ResultsPage />);
+    const table = await screen.findByRole("table");
+    expect(within(table).getByRole("columnheader", { name: /hybrid.*02\/12\/2026/ })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: /hybrid.*20\/11\/2026/ })).toBeInTheDocument();
+    const chart = screen.getByRole("img", { name: /Độ trễ/ }) as unknown as HTMLElement;
+    expect(within(chart).getByText("02/12/2026")).toBeInTheDocument();
+    expect(within(chart).getByText("20/11/2026")).toBeInTheDocument();
   });
 
   it("shows empty message", async () => {

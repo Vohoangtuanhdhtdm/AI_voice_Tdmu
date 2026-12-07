@@ -10,7 +10,7 @@ pnpm -C frontend/apps/showcase dev       # http://localhost:5174
 ```
 
 - `predev` / `prebuild` chạy `scripts/copy-assets.mjs`: chép `packages/widget/dist/advisor-widget.js` và `eval/results/*.json` vào `public/` (không commit). Chưa build widget thì script chỉ cảnh báo và trang không có nút trợ lý.
-- Biến build `VITE_API_BASE` là địa chỉ backend, mặc định `http://localhost:5110`; cũng được truyền cho widget qua `data-api`. Không để dấu `/` ở cuối. Backend phải cho phép origin của showcase trong `Cors:AllowedOrigins` (Development đã có `http://localhost:5174`).
+- Biến build `VITE_API_BASE` là địa chỉ backend, mặc định `http://localhost:5110`; cũng được truyền cho widget qua `data-api`. Không để dấu `/` ở cuối. **Bản build production bắt buộc đặt `VITE_API_BASE`** (ví dụ `VITE_API_BASE=https://api.example.vn pnpm -C frontend/apps/showcase build`): giá trị mặc định `http://localhost:5110` chỉ dành cho dev, nếu quên thì trang đã triển khai sẽ gọi về localhost của người xem. Backend phải cho phép origin của showcase trong `Cors:AllowedOrigins` (Development đã có `http://localhost:5174`).
 - Chỉ dùng API công khai `/api/public/nganh` và `/api/public/nganh/{ma}`.
 
 ## Kiểm tra

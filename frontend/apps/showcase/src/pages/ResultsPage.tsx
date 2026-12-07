@@ -1,4 +1,4 @@
-import { loadResults, METRICS, type EvalResult } from "../results";
+import { formatNgay, loadResults, METRICS, type EvalResult } from "../results";
 import ErrorRetry from "./ErrorRetry";
 import { useAsync } from "./useAsync";
 
@@ -13,7 +13,7 @@ function LatencyChart({ results }: { results: EvalResult[] }) {
   const L = 56;
   const R = 16;
   const T = 24;
-  const B = 56;
+  const B = 72;
   const plotH = H - T - B;
   const maxVal = Math.max(4000, ...results.flatMap((r) => [r.chiSo.latencyP50Ms ?? 0, r.chiSo.latencyP95Ms ?? 0]));
   const y = (v: number) => T + plotH * (1 - v / maxVal);
@@ -36,7 +36,7 @@ function LatencyChart({ results }: { results: EvalResult[] }) {
       {results.map((r, i) => {
         const cx = L + groupW * (i + 0.5);
         return (
-          <g key={i}>
+          <g key={`${r.ngay}_${r.cauHinh}_${i}`}>
             {series.map((s, j) => {
               const v = r.chiSo[s.key];
               if (v === undefined) return null;
@@ -44,7 +44,7 @@ function LatencyChart({ results }: { results: EvalResult[] }) {
               return (
                 <g key={s.key}>
                   <rect x={x} y={y(v)} width={barW} height={T + plotH - y(v)} className={s.cls}>
-                    <title>{`${r.cauHinh} — ${s.name}: ${Math.round(v)} ms`}</title>
+                    <title>{`${r.cauHinh} (${formatNgay(r.ngay)}) — ${s.name}: ${Math.round(v)} ms`}</title>
                   </rect>
                   <text x={x + barW / 2} y={y(v) - 4} textAnchor="middle" className="ch-val">
                     {Math.round(v)}
@@ -54,6 +54,9 @@ function LatencyChart({ results }: { results: EvalResult[] }) {
             })}
             <text x={cx} y={T + plotH + 18} textAnchor="middle" className="ch-tick">
               {r.cauHinh}
+            </text>
+            <text x={cx} y={T + plotH + 32} textAnchor="middle" className="ch-tick">
+              {formatNgay(r.ngay)}
             </text>
           </g>
         );
@@ -96,8 +99,10 @@ export default function ResultsPage() {
                   <th>Chỉ số</th>
                   <th>Mục tiêu</th>
                   {state.data.map((r, i) => (
-                    <th key={i} title={r.moTa}>
+                    <th key={`${r.ngay}_${r.cauHinh}_${i}`} title={r.moTa}>
                       {r.cauHinh}
+                      <br />
+                      <small className="muted">{formatNgay(r.ngay)}</small>
                     </th>
                   ))}
                 </tr>

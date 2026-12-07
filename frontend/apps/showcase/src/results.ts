@@ -38,6 +38,12 @@ export const METRICS: Metric[] = [
   { key: "sus", label: "SUS (khả năng sử dụng)", target: "≥ 70", dat: (v) => v >= 70, format: (v) => String(Math.round(v * 10) / 10) },
 ];
 
+/** "2026-12-02" -> "02/12/2026"; giá trị không đúng dạng ISO giữ nguyên. */
+export function formatNgay(ngay: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ngay);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : ngay;
+}
+
 export function parseResult(json: unknown): EvalResult | null {
   if (typeof json !== "object" || json === null || Array.isArray(json)) return null;
   const o = json as Record<string, unknown>;

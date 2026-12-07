@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { isSafeHttpUrl } from "../safeUrl";
 
 export interface Column<T> {
   header: string;
@@ -6,7 +7,7 @@ export interface Column<T> {
 }
 
 export function Source({ ten, url }: { ten: string | null; url: string | null }) {
-  if (!url) return <>{ten ?? "—"}</>;
+  if (!isSafeHttpUrl(url)) return <>{ten ?? "—"}</>;
   return (
     <a href={url} target="_blank" rel="noopener noreferrer">
       {ten ?? url}

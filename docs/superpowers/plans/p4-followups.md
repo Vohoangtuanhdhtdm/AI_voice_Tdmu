@@ -1,6 +1,6 @@
 # Việc tồn đọng sau Kế hoạch 4 (Live gateway `/ws/live` + widget nhúng)
 
-Tổng hợp từ review từng task, review toàn nhánh và re-review đợt sửa cuối. Việc tồn từ các kế hoạch trước xem `p1-followups.md` … `p3-followups.md`.
+Tổng hợp từ review từng task, review toàn nhánh và re-review đợt sửa cuối. Việc tồn từ các kế hoạch trước xem `p1-followups.md` … `p3-followups.md`. Việc tồn của Kế hoạch 5 xem `p5-followups.md`.
 
 ## Cổng phát hành (bắt buộc trước khi bật tab Nói trên production)
 - **Chạy smoke test Gemini Live thật trên máy có mạng thường** (sandbox không cho WebSocket đi ra ngoài):

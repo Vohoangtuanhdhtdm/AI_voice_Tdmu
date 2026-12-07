@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { NETWORK_ERROR_TEXT, rateMessage, streamChat, type ChatStreamEvent } from "../api";
 import { TicketForm } from "./TicketForm";
+import { isSafeHttpUrl } from "./safeUrl";
 
 export type ChatMessage = {
   role: "user" | "assistant";
@@ -248,7 +249,7 @@ export function SourceList(props: { items: { ten: string; url: string | null }[]
     <ul class="sources" aria-label="Nguồn">
       {props.items.map((c, i) => (
         <li class="source" key={i}>
-          {c.url ? (
+          {isSafeHttpUrl(c.url) ? (
             <a href={c.url} target="_blank" rel="noopener">
               {c.ten}
             </a>
