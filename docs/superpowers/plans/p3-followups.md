@@ -12,7 +12,7 @@ Danh sách này tổng hợp từ review cuối và lượt re-review đợt s�
 
 ## Để dành cho kế hoạch sau (ngoài phạm vi Kế hoạch 3, đã chốt khi review)
 - **Kênh giọng nói (Live)**: `/ws/live`, widget — Kế hoạch 4.
-- **Job dọn dữ liệu theo thời hạn lưu giữ** (hội thoại, tin nhắn, file tải lên) — Kế hoạch 5.
+- ~~**Job dọn dữ liệu theo thời hạn lưu giữ** (hội thoại, tin nhắn, file tải lên) — Kế hoạch 5.~~ Đã xong ở Kế hoạch 5 (07/12/2026): worker xóa hội thoại quá hạn `Conversations:RetentionMonths`, ticket được giữ lại. File tải lên là tài liệu tri thức nên không nằm trong phạm vi dọn.
 - **Rate limit theo hội thoại** cho `/api/chat` (hiện chỉ có rate limit chung theo IP).
 - **CORS và ForwardedHeaders** khi nhúng widget lên website trường và chạy sau reverse proxy (xem thêm `p1-followups.md`).
 - **Reranker** sau bước RRF, nếu bộ đánh giá ở Kế hoạch 6 cho thấy cần.

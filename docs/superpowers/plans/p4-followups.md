@@ -35,4 +35,4 @@ Tổng hợp từ review từng task, review toàn nhánh và re-review đợt s
 - Test: nhiều mục nhỏ (tên test, sleep 30 ms, khôi phục stub `URL.createObjectURL`, test thử lại sau khi nạp worklet lỗi, test fallback/error trước `ready`, e2e chưa khẳng định âm thanh được phát, chỉ kiểm kích thước khung tới khung thứ 5).
 
 ## CI
-- Bước e2e/size của widget chạy sau e2e admin với `if: success()`: admin lỗi sẽ che kết quả widget (dùng `if: ${{ !cancelled() }}` hoặc tách job); bước `size` build lại lần nữa.
+- ~~Bước e2e/size của widget chạy sau e2e admin với `if: success()`: admin lỗi sẽ che kết quả widget (dùng `if: ${{ !cancelled() }}` hoặc tách job)~~ Đã xong ở Kế hoạch 5: các bước e2e/size của widget và showcase dùng `if: ${{ !cancelled() }}`. Còn lại: bước `size` build lại widget lần nữa (build thừa).

@@ -175,6 +175,26 @@ Thiếu key thì FAQ nháp cũng không bao giờ được embed, nên xuất b�
 
 Giá trị trong bảng được đặt bằng user-secrets hoặc biến môi trường như mọi khóa khác (ví dụ `Agent__ChatModel=gemini-3-flash-preview`). Model chat phải nằm trong danh sách `GET https://generativelanguage.googleapis.com/v1beta/models` của key và hỗ trợ `generateContent`.
 
+### API admin: hội thoại, ticket, thống kê (Kế hoạch 5)
+
+Tất cả nằm dưới `/api/admin` (role `Admin`). Tham số ngày `tu`, `den` có dạng `yyyy-MM-dd`, tính cả hai đầu theo ngày lịch Việt Nam; `den < tu` hoặc khoảng dài hơn 366 ngày trả 400 "Khoảng ngày không hợp lệ". `page` bắt đầu từ 1, `pageSize` mặc định 20, tối đa 100 (ngoài khoảng thì bị kẹp lại). Hội thoại "Hỏi thử" không xuất hiện ở các API này. Nội dung tin nhắn trả về là bản đã che thông tin cá nhân như đang lưu.
+
+| API | Ý nghĩa |
+| --- | --- |
+| `GET /api/admin/conversations` | Danh sách hội thoại, trả `{ items, total }`. Lọc: `tu`, `den`, `kenh` (`chat` hoặc `live`), `danhGiaXau`, `khongTimThay`, `page`, `pageSize`. |
+| `GET /api/admin/conversations/{id}` | Chi tiết một hội thoại: các tin nhắn, tool đã gọi, trích dẫn, đánh giá. |
+| `GET /api/admin/tickets` | Danh sách ticket "gặp cán bộ tư vấn" (lọc `trangThai` = `moi` / `dang_xu_ly` / `xong`, kèm `page`, `pageSize`); liên hệ đầy đủ chỉ xuất hiện ở đây. |
+| `PATCH /api/admin/tickets/{id}` | Đổi trạng thái ticket, body `{ "trangThai": "moi" | "dang_xu_ly" | "xong" }`. |
+| `GET /api/admin/thong-ke` | Số liệu dashboard theo `tu`, `den`: tổng hội thoại, số hội thoại theo ngày và kênh, tool được gọi nhiều, câu hỏi chưa trả lời được. Tỉ lệ là `null` khi chưa có dữ liệu. |
+
+Job dọn dữ liệu chạy nền, xóa hội thoại quá hạn cùng tin nhắn và phiên Live; ticket được giữ lại với `conversation_id = null`.
+
+| Khóa | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `Conversations:RetentionMonths` | `12` | Số tháng lưu hội thoại; giá trị nhỏ hơn 1 được coi là 1. |
+| `Conversations:RetentionEnabled` | `true` | Bật job dọn dữ liệu (môi trường `Testing` đặt `false`). |
+| `Conversations:RetentionSweepHours` | `24` | Chu kỳ chạy job, tính bằng giờ. |
+
 ### Smoke test với Gemini thật
 
 `GeminiSmokeTests` (trait `Category=GeminiLive`) dựng API với `GeminiRestClient` thật: tạo và xuất bản ngành CNTT (điểm chuẩn 21,5, phương thức thi THPT), tải lên một tài liệu `.md` về ký túc xá, chạy `IngestionService` thật, rồi hỏi hai câu qua `/api/chat` và kiểm tra tool `tra_diem_chuan`, `tim_kiem_tri_thuc` và nguồn trích dẫn. Cần Docker và key:

@@ -42,6 +42,7 @@ pnpm -C frontend build       # typecheck rồi build production ra apps/admin/di
 pnpm -C frontend/apps/admin e2e   # test end-to-end (Playwright), xem bên dưới
 pnpm -C frontend/packages/widget e2e    # e2e của widget (không cần backend)
 pnpm -C frontend/packages/widget size   # build widget rồi kiểm tra advisor-widget.js ≤ 120 KB (thô)
+pnpm -C frontend/apps/showcase e2e      # e2e của trang showcase (không cần backend; cần build widget trước)
 ```
 
 Test end-to-end chạy trên backend .NET và PostgreSQL thật, cần Docker để chạy Postgres. Hướng dẫn chi tiết, biến môi trường và cách dùng Chromium có sẵn nằm trong [`frontend/apps/admin/e2e/README.md`](apps/admin/e2e/README.md).
@@ -60,3 +61,9 @@ Test end-to-end chạy trên backend .NET và PostgreSQL thật, cần Docker đ
 **Hỏi thử** (`/hoi-thu`): khung chat để thử trợ lý trước khi xuất bản. Câu trả lời được truyền từng phần qua `POST /api/chat` (SSE). Chọn phạm vi **Bản nháp** hoặc **Bản đang phát hành**. Trang hiển thị các tool trợ lý đã gọi và danh sách trích dẫn nguồn.
 
 Cả hai trang cần backend đã cấu hình Gemini (khóa API, model, embedding): xem mục "8. Cấu hình Gemini" trong [`backend/README.md`](../backend/README.md).
+
+## 8. Hội thoại, Ticket, Dashboard và Showcase (Kế hoạch 5)
+
+**Trang quản trị mới**: **Hội thoại** (danh sách, lọc theo ngày/kênh, xem chi tiết từng tin; có thể chép câu hỏi sang FAQ), **Ticket** (xử lý yêu cầu gặp cán bộ tư vấn: Mới, Đang xử lý, Xong) và **Dashboard** (thống kê theo ngày, kênh, tỉ lệ chưa trả lời được; hiện "—" khi chưa có dữ liệu). API tương ứng xem mục "API admin: hội thoại, ticket, thống kê" trong [`backend/README.md`](../backend/README.md).
+
+**Showcase** (`apps/showcase`): trang demo công khai để trình bày đề tài, gồm danh sách ngành, điểm chuẩn, giới thiệu, kết quả đánh giá và widget nhúng. Xem [`apps/showcase/README.md`](apps/showcase/README.md).
