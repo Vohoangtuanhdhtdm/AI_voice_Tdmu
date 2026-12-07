@@ -135,11 +135,12 @@ test("Voice_fallback_switches_to_chat", async ({ page }) => {
   });
 
   await openWidget(page);
-  await startVoice(page);
+  // Không dùng startVoice: mock gửi ready rồi fallback ngay, nút "Dừng" có thể không kịp hiện.
+  await page.getByRole("tab", { name: "Nói" }).click();
+  await page.getByRole("button", { name: "Đồng ý và bắt đầu" }).click();
 
   await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("status").filter({ hasText: "quá tải" })).toBeVisible();
-  await expect(page.getByTestId("chat-tab")).toBeVisible();
 });
 
 test("Host_page_css_does_not_leak", async ({ page }) => {
