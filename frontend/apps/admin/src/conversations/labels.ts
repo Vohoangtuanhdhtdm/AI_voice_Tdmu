@@ -1,3 +1,5 @@
+import type { TicketStatus } from "../api/types";
+
 export const KENH_LABELS: Record<string, string> = { chat: "Chat", live: "Giọng nói" };
 
 export const TOOL_LABELS: Record<string, string> = {
@@ -15,4 +17,4 @@ export const toolLabel = (name: string): string => TOOL_LABELS[name] ?? name;
 
 export const kenhLabel = (kenh: string): string => KENH_LABELS[kenh] ?? kenh;
 
-export const TICKET_LABELS: Record<string, string> = { moi: "Mới", dang_xu_ly: "Đang xử lý", xong: "Xong" };
+export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = { moi: "Mới", dang_xu_ly: "Đang xử lý", xong: "Xong" };

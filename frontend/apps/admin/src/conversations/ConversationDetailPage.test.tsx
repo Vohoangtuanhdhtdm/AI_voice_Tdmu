@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { server } from "../test/server";
 import { renderWithProviders } from "../test/render";
 import { authStore } from "../auth/authStore";
@@ -30,10 +30,21 @@ const detail = (over: Partial<ConversationDetail> = {}): ConversationDetail => (
   ...over,
 });
 
+function KbProbe() {
+  const loc = useLocation();
+  return (
+    <div>
+      <div data-testid="state">{JSON.stringify(loc.state)}</div>
+      <div data-testid="search">{loc.search}</div>
+    </div>
+  );
+}
+
 const show = () =>
   renderWithProviders(
     <Routes>
       <Route path="/hoi-thoai/:id" element={<ConversationDetailPage />} />
+      <Route path="/kb/faq" element={<KbProbe />} />
     </Routes>,
     { route: "/hoi-thoai/c1" },
   );
@@ -95,5 +106,52 @@ describe("ConversationDetailPage", () => {
     );
     show();
     expect(await screen.findByText("Không tìm thấy hội thoại")).toBeInTheDocument();
+  });
+
+  it("create FAQ from a question", async () => {
+    const mk = (id: string, vaiTro: "user" | "assistant", noiDung: string) => ({
+      id, vaiTro, kenh: "chat", noiDung, toolCalls: null, latencyMs: null, danhGia: 0 as const,
+      coLoi: false, taoLuc: "2026-03-01T03:00:00Z",
+    });
+    server.use(
+      http.get("/api/admin/conversations/c1", () =>
+        HttpResponse.json(
+          detail({
+            messages: [
+              mk("m1", "user", "Học phí ngành CNTT?"),
+              mk("m2", "assistant", "Khoảng 20 triệu/năm."),
+              mk("m3", "user", "Câu cuối chưa có đáp án"),
+            ],
+          }),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    show();
+    const msgs = await screen.findAllByTestId("message");
+    expect(within(msgs[1]).queryByRole("button", { name: "Tạo FAQ từ câu này" })).not.toBeInTheDocument();
+    await user.click(within(msgs[0]).getByRole("button", { name: "Tạo FAQ từ câu này" }));
+    expect(JSON.parse((await screen.findByTestId("state")).textContent!)).toEqual({
+      prefill: { cauHoi: "Học phí ngành CNTT?", traLoi: "Khoảng 20 triệu/năm." },
+    });
+    expect(screen.getByTestId("search")).toHaveTextContent("");
+  });
+
+  it("create FAQ without following assistant message omits traLoi", async () => {
+    server.use(
+      http.get("/api/admin/conversations/c1", () =>
+        HttpResponse.json(
+          detail({
+            messages: [
+              { id: "m1", vaiTro: "user", kenh: "chat", noiDung: "Câu hỏi lẻ", toolCalls: null, latencyMs: null, danhGia: 0, coLoi: false, taoLuc: "2026-03-01T03:00:00Z" },
+            ],
+          }),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole("button", { name: "Tạo FAQ từ câu này" }));
+    expect(JSON.parse((await screen.findByTestId("state")).textContent!)).toEqual({ prefill: { cauHoi: "Câu hỏi lẻ" } });
   });
 });

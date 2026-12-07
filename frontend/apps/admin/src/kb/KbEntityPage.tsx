@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Alert, App, Button, Form, Modal, Popconfirm, Select, Space, Table, Typography } from "antd";
 import { ApiError, isUnauthorized } from "../api/client";
 import { useKbCreate, useKbDelete, useKbList, useKbUpdate, type KbRow } from "../api/kb";
@@ -23,8 +24,21 @@ export function KbEntityPage({ config }: { config: EntityConfig<KbRow> }) {
   );
   const refs = useRefOptions(refKinds);
   const [form] = Form.useForm();
-  const [modal, setModal] = useState<{ row: KbRow | null } | null>(null);
+  const [modal, setModal] = useState<{ row: KbRow | null; prefill?: Record<string, unknown> } | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
   const [year, setYear] = useState<string | number>(ALL);
+
+  // Dữ liệu điền sẵn (vd. "Tạo FAQ từ câu này") đến qua location.state: mở form thêm mới rồi xóa state
+  // để tải lại trang không mở lại form.
+  useEffect(() => {
+    const prefill = (location.state as { prefill?: Record<string, unknown> } | null)?.prefill;
+    if (!prefill || typeof prefill !== "object") return;
+    const known = new Set(config.fields.map((f) => f.name));
+    const picked = Object.fromEntries(Object.entries(prefill).filter(([k]) => known.has(k)));
+    setModal({ row: null, prefill: picked });
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.state, location.pathname, config, navigate]);
 
   const rows = list.data ?? [];
   const years = useMemo(
@@ -163,7 +177,7 @@ export function KbEntityPage({ config }: { config: EntityConfig<KbRow> }) {
           <KbEntityForm
             form={form}
             fields={config.fields}
-            initialValues={toFormValues(config.fields, modal.row)}
+            initialValues={{ ...toFormValues(config.fields, modal.row), ...modal.prefill }}
             refOptions={refs.options}
             onFinish={save}
           />

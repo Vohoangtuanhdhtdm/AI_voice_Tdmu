@@ -8,7 +8,7 @@ import { routerFuture } from "../App";
 
 export function renderWithProviders(
   ui: ReactElement,
-  opts: { route?: string } = {},
+  opts: { route?: string | { pathname: string; state?: unknown } } = {},
 ): RenderResult & { queryClient: QueryClient } {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const result = render(

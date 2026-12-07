@@ -14,6 +14,7 @@ import { DocumentsPage } from "./documents/DocumentsPage";
 import { PlaygroundPage } from "./playground/PlaygroundPage";
 import { ConversationsPage } from "./conversations/ConversationsPage";
 import { ConversationDetailPage } from "./conversations/ConversationDetailPage";
+import { TicketsPage } from "./tickets/TicketsPage";
 import { ReleasesPage } from "./releases/ReleasesPage";
 import { isKbSlug } from "./layout/navigation";
 import { createQueryClient } from "./queryClient";
@@ -43,6 +44,7 @@ export function AppRoutes() {
         <Route path="/hoi-thu" element={<PlaygroundPage />} />
         <Route path="/hoi-thoai" element={<ConversationsPage />} />
         <Route path="/hoi-thoai/:id" element={<ConversationDetailPage />} />
+        <Route path="/ticket" element={<TicketsPage />} />
         <Route path="/releases" element={<ReleasesPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>

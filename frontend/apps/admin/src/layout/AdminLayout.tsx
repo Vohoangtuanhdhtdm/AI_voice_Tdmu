@@ -21,6 +21,7 @@ const items: MenuProps["items"] = [
   { key: "/import", label: "Nhập dữ liệu" },
   { key: "/hoi-thu", label: "Hỏi thử" },
   { key: "/hoi-thoai", label: "Hội thoại" },
+  { key: "/ticket", label: "Ticket" },
   { key: "/releases", label: "Xuất bản" },
 ];
 

@@ -1,10 +1,10 @@
 import { Alert, Button, Card, Collapse, Descriptions, Empty, Space, Spin, Tag, Typography } from "antd";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, isUnauthorized } from "../api/client";
 import { useConversation } from "../api/conversations";
-import type { MessageView, ToolCallView } from "../api/types";
+import type { MessageView, TicketStatus, ToolCallView } from "../api/types";
 import { formatDateTime } from "../format";
-import { kenhLabel, TICKET_LABELS, toolLabel } from "./labels";
+import { kenhLabel, TICKET_STATUS_LABELS, toolLabel } from "./labels";
 
 function latencyText(l: Record<string, unknown> | null): string | null {
   if (!l) return null;
@@ -28,7 +28,7 @@ function ToolCalls({ calls }: { calls: ToolCallView[] }) {
   );
 }
 
-function Message({ m }: { m: MessageView }) {
+function Message({ m, onCreateFaq }: { m: MessageView; onCreateFaq?: () => void }) {
   const isUser = m.vaiTro === "user";
   const latency = latencyText(m.latencyMs);
   return (
@@ -47,6 +47,11 @@ function Message({ m }: { m: MessageView }) {
       }
     >
       <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBottom: 8 }}>{m.noiDung}</Typography.Paragraph>
+      {isUser && onCreateFaq && (
+        <Button size="small" onClick={onCreateFaq} style={{ marginBottom: 8 }}>
+          Tạo FAQ từ câu này
+        </Button>
+      )}
       {m.toolCalls && m.toolCalls.length > 0 && <ToolCalls calls={m.toolCalls} />}
       {latency && <Typography.Text type="secondary">{latency}</Typography.Text>}
     </Card>
@@ -56,6 +61,15 @@ function Message({ m }: { m: MessageView }) {
 export function ConversationDetailPage() {
   const { id = "" } = useParams();
   const q = useConversation(id);
+  const navigate = useNavigate();
+
+  // Nội dung chép qua location.state (không qua query string) để không lộ vào URL/lịch sử.
+  const createFaq = (messages: MessageView[], index: number) => {
+    const next = messages[index + 1];
+    const prefill: Record<string, unknown> = { cauHoi: messages[index].noiDung };
+    if (next?.vaiTro === "assistant") prefill.traLoi = next.noiDung;
+    navigate("/kb/faq", { state: { prefill } });
+  };
 
   if (q.isLoading) return <Spin />;
   if (q.isError) {
@@ -93,7 +107,7 @@ export function ConversationDetailPage() {
         <Card size="small" title="Ticket">
           {c.tickets.map((t) => (
             <div key={t.id}>
-              <strong>{t.hoTen}</strong> · {TICKET_LABELS[t.trangThai] ?? t.trangThai} · {t.lyDo}
+              <strong>{t.hoTen}</strong> · {TICKET_STATUS_LABELS[t.trangThai as TicketStatus] ?? t.trangThai} · {t.lyDo}
             </div>
           ))}
         </Card>
@@ -102,8 +116,8 @@ export function ConversationDetailPage() {
         <Empty description="Chưa có tin nhắn" />
       ) : (
         <Space direction="vertical" style={{ width: "100%" }}>
-          {c.messages.map((m) => (
-            <Message key={m.id} m={m} />
+          {c.messages.map((m, i) => (
+            <Message key={m.id} m={m} onCreateFaq={() => createFaq(c.messages, i)} />
           ))}
         </Space>
       )}

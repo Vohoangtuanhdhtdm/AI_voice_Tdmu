@@ -179,6 +179,13 @@ export interface MessageView {
   taoLuc: string;
 }
 
+export type TicketStatus = "moi" | "dang_xu_ly" | "xong";
+
+export interface TicketList {
+  items: TicketView[];
+  total: number;
+}
+
 export interface TicketView {
   id: string;
   conversationId: string | null;
