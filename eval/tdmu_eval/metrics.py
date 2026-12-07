@@ -79,7 +79,7 @@ def _graded(pairs: list[tuple[dict, Question]], grades: list[dict]) -> tuple[dic
             tc_n += bool(tu_choi)
         if q.tool_mong_doi:
             tool_d += 1
-            tool_n += set(q.tool_mong_doi) <= set(rec.get("tools") or [])
+            tool_n += (not err) and set(q.tool_mong_doi) <= set(rec.get("tools") or [])
     for rec, q in pairs:
         per_loai.setdefault(q.loai, {"soCau": 0, "d": 0, "n": 0})["soCau"] += 1
     for key, val in (("tyLeDung", _rate(dung_n, dung_d)), ("tyLeGoiToolDung", _rate(tool_n, tool_d)),

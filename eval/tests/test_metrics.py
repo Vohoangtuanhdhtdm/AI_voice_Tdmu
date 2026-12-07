@@ -131,3 +131,9 @@ def test_voice_graded_metrics_use_question_id():
     chi_so, _ = voice_metrics(records, grades, QS)
     assert chi_so["tyLeDung"] == 1.0
     assert chi_so["tyLeGoiToolDung"] == 1.0
+
+
+def test_error_record_with_expected_tools_counts_as_wrong_tool():
+    records = [rec("a", ["tra_diem_chuan"], error="sse_error")]
+    chi_so, _ = text_metrics(records, [grade("a", False, nguon="loi")], QS)
+    assert chi_so["tyLeGoiToolDung"] == 0

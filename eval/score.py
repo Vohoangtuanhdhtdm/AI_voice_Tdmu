@@ -38,6 +38,22 @@ def _read_grades(path: Path) -> list[dict]:
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
+def _check_grades(kenh: str, records: list[dict], grades: list[dict], questions: dict) -> None:
+    """Điểm phải khớp bản ghi hiện tại: đủ id, và nhãn `loi` đúng với việc bản ghi có `error`."""
+    by_id = {g["id"]: g for g in grades}
+    bad = []
+    for r in records:
+        qid = r["id"] if kenh == "text" else r.get("question_id")
+        if qid not in questions:
+            continue
+        g = by_id.get(r["id"])
+        if g is None or bool(r.get("error")) != (g.get("nguon_cham") == "loi"):
+            bad.append(r["id"])
+    if bad:
+        shown = ", ".join(bad[:10]) + (f" (và {len(bad) - 10} id khác)" if len(bad) > 10 else "")
+        raise ScoreError("File chấm điểm đã cũ hoặc thiếu — chạy lại `judge.py llm`. Id lệch: " + shown)
+
+
 def _load(kenh: str, runs: list[str]):
     """Gộp các file thô: bản ghi/điểm của file sau thắng. Trả (meta đầu, ngày sớm nhất, bản ghi, điểm|None)."""
     metas, records, grades = [], {}, {}
@@ -78,6 +94,8 @@ def main(argv=None) -> int:
     try:
         questions = {q.id: q for q in load_questions(args.questions)}
         meta, earliest, records, grades = _load(args.kenh, args.runs)
+        if grades is not None:
+            _check_grades(args.kenh, records, grades, questions)
         if args.kenh == "text":
             chi_so, chi_tiet = text_metrics(records, grades, questions)
         else:

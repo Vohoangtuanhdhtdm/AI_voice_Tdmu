@@ -105,3 +105,34 @@ def test_voice_without_grades_continues(tmp_path):
     assert code == 0
     d = json.loads((out / "2027-03-01_live-a.json").read_text(encoding="utf-8"))
     assert d["chiSo"]["wer"] == 0.0 and d["chiTiet"]["soMau"] == 1
+
+
+def _rewrite_grades(tmp_path, rows):
+    write_jsonl(tmp_path / "A.grades.jsonl", rows)
+
+
+def _g(i, nguon="llm"):
+    return {"id": i, "question_id": i, "dung": True, "sai_so_lieu": False, "tu_choi": False,
+            "ly_do": "", "nguon_cham": nguon}
+
+
+def test_grade_missing_for_record_exit_2(tmp_path, capsys):
+    a = make_run(tmp_path)
+    _rewrite_grades(tmp_path, [_g("q1")])
+    code, _ = run(tmp_path, "text", a)
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "judge.py llm" in err and "q2" in err
+
+
+def test_stale_loi_grade_without_error_exit_2(tmp_path):
+    a = make_run(tmp_path)
+    _rewrite_grades(tmp_path, [_g("q1", "loi"), _g("q2")])
+    assert run(tmp_path, "text", a)[0] == 2
+
+
+def test_error_record_without_loi_grade_exit_2(tmp_path):
+    a = make_run(tmp_path)
+    append_record(a, {"id": "q1", "cau_hoi": "?", "tra_loi": "", "error": "timeout", "tools": [],
+                      "latency_first_ms": None, "latency_total_ms": 1.0})
+    assert run(tmp_path, "text", a)[0] == 2
