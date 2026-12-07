@@ -319,6 +319,25 @@ public class AgentToolsTests(ApiFactory f)
     }
 
     [Fact]
+    public async Task Registry_declares_only_enabled_tools()
+    {
+        await using var app = f.WithWebHostBuilder(b => b.UseSetting("Agent:EnabledTools:0", "tim_kiem_tri_thuc").UseSetting("Agent:EnabledTools:1", "chuyen_tiep_can_bo"));
+        using var scope = app.Services.CreateScope();
+        var reg = scope.ServiceProvider.GetRequiredService<ToolRegistry>();
+        var names = reg.Declarations().Select(d => (string)d!["name"]!).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(["chuyen_tiep_can_bo", "tim_kiem_tri_thuc"], names);
+        var r = await reg.InvokeAsync("tra_diem_chuan", new JsonObject(), new ToolContext(KbScope.Draft, Guid.Empty), default);
+        Assert.Equal(ToolResult.Error().KetQua, r.KetQua);
+    }
+
+    [Fact]
+    public void Registry_with_empty_enabled_tools_declares_all_eight()
+    {
+        using var scope = f.Services.CreateScope();
+        Assert.Equal(8, scope.ServiceProvider.GetRequiredService<ToolRegistry>().Declarations().Count);
+    }
+
+    [Fact]
     public async Task Unknown_tool_and_exception_return_loi_he_thong()
     {
         await using var app = f.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddScoped<IAgentTool, ThrowingTool>()));

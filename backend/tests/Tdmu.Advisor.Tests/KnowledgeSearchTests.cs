@@ -92,6 +92,22 @@ public class KnowledgeSearchTests(ApiFactory f)
     }
 
     [Fact]
+    public async Task Dense_mode_ignores_full_text_only_matches()
+    {
+        await f.ResetDatabaseAsync();
+        await AddDoc("Mồi", 2026, Enumerable.Range(0, 21).Select(i => ($"Nội dung khác số {i}", 9)).ToArray());
+        await AddDoc("Nội trú", 2026, ("Ký túc xá có 2.000 chỗ", 5));
+        f.Gemini.EmbedOverride = _ => Vec(9);
+        var hybrid = await Search("ky tuc xa");
+        Assert.Contains(hybrid.Hits, h => h.NoiDung == "Ký túc xá có 2.000 chỗ");
+
+        await using var app = f.WithWebHostBuilder(b => b.UseSetting("Rag:RetrievalMode", "dense"));
+        using var scope = app.Services.CreateScope();
+        var dense = await scope.ServiceProvider.GetRequiredService<IKnowledgeSearch>().SearchAsync("ky tuc xa", KbScope.Draft, default);
+        Assert.DoesNotContain(dense.Hits, h => h.NoiDung == "Ký túc xá có 2.000 chỗ");
+    }
+
+    [Fact]
     public async Task Fulltext_falls_back_to_any_term_when_all_terms_do_not_match()
     {
         await f.ResetDatabaseAsync();

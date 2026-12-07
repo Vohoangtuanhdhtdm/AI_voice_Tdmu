@@ -77,8 +77,7 @@ if (auth.JwtKey.Length < 32)
 
 builder.Services.Configure<GeminiOptions>(builder.Configuration.GetSection(GeminiOptions.Section));
 builder.Services.Configure<EmbeddingOptions>(builder.Configuration.GetSection(EmbeddingOptions.Section));
-builder.Services.Configure<AgentOptions>(builder.Configuration.GetSection(AgentOptions.Section));
-builder.Services.Configure<RagOptions>(builder.Configuration.GetSection(RagOptions.Section));
+builder.Services.AddAgentAndRagOptions(builder.Configuration);
 builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Ingestion.TextExtractor>();
 builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Ingestion.IngestionService>();
 if (builder.Configuration.GetValue<bool?>("Ingestion:Enabled") ?? true)
