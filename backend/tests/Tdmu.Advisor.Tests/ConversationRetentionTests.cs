@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Tdmu.Advisor.Api.Features.Conversations;
 using Tdmu.Advisor.Api.Features.Live;
 using Tdmu.Advisor.Api.Infrastructure;
@@ -94,37 +95,58 @@ public class ConversationRetentionTests(ApiFactory f)
         Assert.Single(await QueryAsync(db => db.Set<Conversation>().ToListAsync()));
     }
 
+    /// <summary>Bọc FakeTimeProvider để đếm số bộ hẹn giờ đã đăng ký (Task.Delay gọi CreateTimer), nhờ đó test biết worker đã chờ.</summary>
+    private sealed class CountingClock(FakeTimeProvider inner) : TimeProvider
+    {
+        public int Timers;
+        public override DateTimeOffset GetUtcNow() => inner.GetUtcNow();
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Interlocked.Increment(ref Timers);
+            return inner.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
     [Fact]
     public async Task Worker_purges_on_start_and_after_interval()
     {
         await f.ResetDatabaseAsync();
+        // Đồng hồ riêng: không làm lệch Clock dùng chung của cả collection.
+        var fake = new FakeTimeProvider(new DateTimeOffset(2027, 6, 15, 0, 0, 0, TimeSpan.Zero));
+        var clock = new CountingClock(fake);
         var worker = new RetentionWorker(f.Services.GetRequiredService<IServiceScopeFactory>(),
             Cfg(("Conversations:RetentionMonths", "12"), ("Conversations:RetentionSweepHours", "24")),
-            f.Clock, NullLogger<RetentionWorker>.Instance);
+            clock, NullLogger<RetentionWorker>.Instance);
 
-        var first = Conv(f.Clock.GetUtcNow().UtcDateTime.AddMonths(-13));
+        var first = Conv(fake.GetUtcNow().UtcDateTime.AddMonths(-13));
         await SeedAsync(db => db.Add(first));
         await worker.StartAsync(CancellationToken.None);
         try
         {
-            Assert.True(await WaitGoneAsync(first.Id, advance: false), "lần quét khi khởi động không xóa");
+            Assert.True(await WaitAsync(async () => !await Exists(first.Id)), "lần quét khi khởi động không xóa");
+            Assert.True(await WaitAsync(() => Task.FromResult(clock.Timers > 0)), "worker chưa chờ chu kỳ");
 
-            var second = Conv(f.Clock.GetUtcNow().UtcDateTime.AddMonths(-13));
+            var second = Conv(fake.GetUtcNow().UtcDateTime.AddMonths(-13));
             await SeedAsync(db => db.Add(second));
-            // Worker có thể chưa kịp đăng ký bộ hẹn giờ nên tua đồng hồ lặp lại (chỉ tiến) trong lúc chờ.
-            Assert.True(await WaitGoneAsync(second.Id, advance: true), "lần quét theo chu kỳ không xóa");
+            // Chưa tới 24h: không được quét.
+            await Task.Delay(500);
+            Assert.True(await Exists(second.Id), "worker quét sớm hơn chu kỳ");
+
+            fake.Advance(TimeSpan.FromHours(24));
+            Assert.True(await WaitAsync(async () => !await Exists(second.Id)), "lần quét theo chu kỳ không xóa");
         }
         finally { await worker.StopAsync(CancellationToken.None); }
     }
 
-    private async Task<bool> WaitGoneAsync(Guid id, bool advance)
+    private Task<bool> Exists(Guid id) => QueryAsync(db => db.Set<Conversation>().AnyAsync(c => c.Id == id));
+
+    private static async Task<bool> WaitAsync(Func<Task<bool>> cond)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (DateTime.UtcNow < deadline)
         {
-            if (advance) f.Clock.Advance(TimeSpan.FromHours(24));
-            if (!await QueryAsync(db => db.Set<Conversation>().AnyAsync(c => c.Id == id))) return true;
-            await Task.Delay(50);
+            if (await cond()) return true;
+            await Task.Delay(25);
         }
         return false;
     }
