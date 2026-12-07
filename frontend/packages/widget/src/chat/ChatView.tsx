@@ -123,19 +123,10 @@ export function ChatView(props: {
     abortRef.current?.abort();
   }
 
-  async function rate(index: number, value: 1 | -1) {
-    const msg = messagesRef.current[index];
-    if (!msg?.messageId) return;
-    const previous = msg.rating ?? 0;
-    const next: -1 | 0 | 1 = previous === value ? 0 : value;
-    const setRating = (r: -1 | 0 | 1) =>
-      setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, rating: r } : m)));
-    setRating(next);
-    try {
-      await rateMessage(propsRef.current.apiBase, msg.messageId, next);
-    } catch {
-      setRating(previous); // không lưu được thì trả lại trạng thái cũ
-    }
+  function rate(index: number, value: 1 | -1) {
+    return toggleRating(propsRef.current.apiBase, messagesRef.current[index], value, (r) =>
+      setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, rating: r } : m))),
+    );
   }
 
   function onKeyDown(e: JSX.TargetedKeyboardEvent<HTMLTextAreaElement>) {
@@ -268,6 +259,27 @@ export function SourceList(props: { items: { ten: string; url: string | null }[]
       ))}
     </ul>
   );
+}
+
+/**
+ * Bật/tắt đánh giá một tin trợ lý (dùng chung cho tab Chat và tab Nói):
+ * bấm lại cùng giá trị thì về 0, cập nhật lạc quan, lỗi thì trả lại giá trị cũ.
+ */
+export async function toggleRating(
+  apiBase: string,
+  msg: { messageId?: string; rating?: -1 | 0 | 1 } | undefined,
+  value: 1 | -1,
+  setRating: (r: -1 | 0 | 1) => void,
+): Promise<void> {
+  if (!msg?.messageId) return;
+  const previous = msg.rating ?? 0;
+  const next: -1 | 0 | 1 = previous === value ? 0 : value;
+  setRating(next);
+  try {
+    await rateMessage(apiBase, msg.messageId, next);
+  } catch {
+    setRating(previous); // không lưu được thì trả lại trạng thái cũ
+  }
 }
 
 /** Nút 👍/👎 (dùng chung cho tab Chat và tab Nói). */

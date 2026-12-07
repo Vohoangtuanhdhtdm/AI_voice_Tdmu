@@ -1,10 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
-import { rateMessage } from "../api";
 import { MicError, startMicCapture, type MicCapture, type MicErrorCode } from "../audio/capture";
 import { PcmPlayer } from "../audio/player";
 import { LiveConnection, type LiveEvent } from "../live/LiveConnection";
-import { RatingButtons, SourceList } from "../chat/ChatView";
+import { RatingButtons, SourceList, toggleRating } from "../chat/ChatView";
 import { hasVoiceConsent, setVoiceConsent } from "../storage";
 
 export type VoiceDeps = {
@@ -288,19 +287,10 @@ export function VoiceView(props: {
     start();
   }
 
-  async function rate(index: number, value: 1 | -1) {
-    const msg = messagesRef.current[index];
-    if (!msg?.messageId) return;
-    const previous = msg.rating ?? 0;
-    const next: -1 | 0 | 1 = previous === value ? 0 : value;
-    const setRating = (r: -1 | 0 | 1) =>
-      setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, rating: r } : m)));
-    setRating(next);
-    try {
-      await rateMessage(propsRef.current.apiBase, msg.messageId, next);
-    } catch {
-      setRating(previous); // không lưu được thì trả lại trạng thái cũ
-    }
+  function rate(index: number, value: 1 | -1) {
+    return toggleRating(propsRef.current.apiBase, messagesRef.current[index], value, (r) =>
+      setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, rating: r } : m))),
+    );
   }
 
   const toChat = () => props.onFallbackToChat("");
