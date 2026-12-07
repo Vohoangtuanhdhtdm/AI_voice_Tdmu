@@ -28,6 +28,15 @@ describe("validateTicket", () => {
     );
     expect(validateTicket({ hoTen: "An", lienHe: "a@b.vn", lyDo: ` ${"x".repeat(500)} ` })).toEqual({});
   });
+
+  it("Rejects_contact_longer_than_254_like_backend", () => {
+    const at254 = `${"a".repeat(249)}@b.vn`;
+    expect(at254).toHaveLength(254);
+    expect(validateTicket({ hoTen: "An", lienHe: ` ${at254} `, lyDo: "" }).lienHe).toBeUndefined();
+    expect(validateTicket({ hoTen: "An", lienHe: `a${at254}`, lyDo: "" }).lienHe).toBe(
+      "Số điện thoại hoặc email không hợp lệ.",
+    );
+  });
 });
 
 describe("TicketForm", () => {

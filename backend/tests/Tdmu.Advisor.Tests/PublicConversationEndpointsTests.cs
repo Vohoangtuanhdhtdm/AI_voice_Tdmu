@@ -59,7 +59,24 @@ public class PublicConversationEndpointsTests(ApiFactory f)
         { "An", "", null },
         { "An", null, null },
         { "An", "0912345678", new string('x', 501) },
+        { "An", new string('a', 250) + "@b.vn", null }, // 255 ký tự
+        { "An", "0٩١٢٣٤٥٦٧٨", null }, // chữ số Ả Rập-Ấn không phải số điện thoại
     };
+
+    [Fact]
+    public async Task Ticket_contact_longer_than_254_is_rejected_with_contact_message()
+    {
+        await f.ResetDatabaseAsync();
+        var client = f.CreateClient();
+        var ok = await client.PostAsJsonAsync("/api/tickets", new { hoTen = "An", lienHe = new string('a', 249) + "@b.vn" });
+        Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
+
+        var res = await client.PostAsJsonAsync("/api/tickets", new { hoTen = "An", lienHe = new string('a', 250) + "@b.vn" });
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        var problem = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Vui lòng nhập số điện thoại hoặc email hợp lệ", problem.GetProperty("title").GetString());
+        Assert.Single(await TicketsAsync());
+    }
 
     [Theory]
     [MemberData(nameof(BadTickets))]

@@ -4,7 +4,8 @@ import { createTicket } from "../api";
 
 // Cùng quy tắc với backend (Task 6, POST /api/tickets).
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const PHONE_RE = /^(\+84|0)\d{9,10}$/;
+const PHONE_RE = /^(\+84|0)[0-9]{9,10}$/;
+const MAX_CONTACT_LENGTH = 254;
 export const SUCCESS_TEXT = "Đã gửi. Cán bộ tuyển sinh sẽ liên hệ bạn sớm.";
 
 export type TicketInput = { hoTen: string; lienHe: string; lyDo: string };
@@ -12,6 +13,7 @@ export type TicketErrors = Partial<Record<keyof TicketInput, string>>;
 
 export function isValidContact(raw: string): boolean {
   const v = raw.trim();
+  if (v.length > MAX_CONTACT_LENGTH) return false;
   if (EMAIL_RE.test(v)) return true;
   return PHONE_RE.test(v.replace(/[\s.-]/g, ""));
 }

@@ -12,9 +12,12 @@ public static partial class PublicConversationEndpoints
     public const string TicketRateLimitPolicy = "ticket";
     public const int MaxNameLength = 100;
     public const int MaxReasonLength = 500;
+    /// <summary>Độ dài tối đa của SĐT/email (giới hạn địa chỉ email theo RFC 5321).</summary>
+    public const int MaxContactLength = 254;
+    public const string InvalidContactText = "Vui lòng nhập số điện thoại hoặc email hợp lệ";
     public const string DefaultReason = "Người dùng yêu cầu gặp cán bộ tư vấn";
 
-    [GeneratedRegex(@"^(\+84|0)\d{9,10}$")] private static partial Regex PhoneRegex();
+    [GeneratedRegex(@"^(\+84|0)[0-9]{9,10}$")] private static partial Regex PhoneRegex();
     [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$")] private static partial Regex EmailRegex();
 
     public static void MapPublicConversationEndpoints(this IEndpointRouteBuilder app)
@@ -39,8 +42,8 @@ public static partial class PublicConversationEndpoints
         if (hoTen.Length is 0 or > MaxNameLength)
             return ProblemResults.Problem(StatusCodes.Status400BadRequest, "Họ tên phải có từ 1 đến 100 ký tự");
         var lienHe = req.LienHe?.Trim() ?? "";
-        if (!IsValidContact(lienHe))
-            return ProblemResults.Problem(StatusCodes.Status400BadRequest, "Vui lòng nhập số điện thoại hoặc email hợp lệ");
+        if (lienHe.Length > MaxContactLength || !IsValidContact(lienHe))
+            return ProblemResults.Problem(StatusCodes.Status400BadRequest, InvalidContactText);
         var lyDo = req.LyDo?.Trim() ?? "";
         if (lyDo.Length > MaxReasonLength)
             return ProblemResults.Problem(StatusCodes.Status400BadRequest, "Lý do tối đa 500 ký tự");
