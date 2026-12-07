@@ -2,12 +2,13 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchNganhList } from "../api";
 import { useAsync } from "./useAsync";
+import ErrorRetry from "./ErrorRetry";
 
 const fold = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 
 export default function NganhListPage() {
-  const [state, retry] = useAsync(fetchNganhList, []);
+  const [state, retry] = useAsync("nganh-list", fetchNganhList);
   const [q, setQ] = useState("");
   const list = state.status === "ok" ? state.data : [];
   const shown = useMemo(() => {
@@ -20,12 +21,7 @@ export default function NganhListPage() {
       <h1>Ngành đào tạo</h1>
       {state.status === "loading" && <p>Đang tải…</p>}
       {state.status === "error" && (
-        <div role="alert">
-          <p>Không tải được dữ liệu. Vui lòng thử lại.</p>
-          <button type="button" onClick={retry}>
-            Thử lại
-          </button>
-        </div>
+        <ErrorRetry onRetry={retry} />
       )}
       {state.status === "ok" && list.length === 0 && <p>Chưa có dữ liệu ngành</p>}
       {state.status === "ok" && list.length > 0 && (

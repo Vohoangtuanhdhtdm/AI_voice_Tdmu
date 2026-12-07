@@ -1,33 +1,18 @@
 import { Link, useParams } from "react-router-dom";
 import { fetchNganh, type DonViHocPhi } from "../api";
 import { useAsync } from "./useAsync";
+import ErrorRetry from "./ErrorRetry";
+import DataSection, { Source } from "./DataSection";
 
 const DON_VI: Record<DonViHocPhi, string> = { TinChi: "tín chỉ", Nam: "năm", HocKy: "học kỳ" };
 const fmt = (n: number) => n.toLocaleString("vi-VN");
 
-function Source({ ten, url }: { ten: string | null; url: string | null }) {
-  if (!url) return <>{ten ?? "—"}</>;
-  return (
-    <a href={url} target="_blank" rel="noopener noreferrer">
-      {ten ?? url}
-    </a>
-  );
-}
-
 export default function NganhDetailPage() {
   const { ma = "" } = useParams();
-  const [state, retry] = useAsync(() => fetchNganh(ma), [ma]);
+  const [state, retry] = useAsync(`nganh:${ma}`, () => fetchNganh(ma));
 
   if (state.status === "loading") return <p>Đang tải…</p>;
-  if (state.status === "error")
-    return (
-      <div role="alert">
-        <p>Không tải được dữ liệu. Vui lòng thử lại.</p>
-        <button type="button" onClick={retry}>
-          Thử lại
-        </button>
-      </div>
-    );
+  if (state.status === "error") return <ErrorRetry onRetry={retry} />;
   if (state.data === null)
     return (
       <section>
@@ -50,119 +35,46 @@ export default function NganhDetailPage() {
       {d.nganh.moTaNgan && <p>{d.nganh.moTaNgan}</p>}
       {d.nam != null && <p className="muted">Số liệu năm {d.nam}</p>}
 
-      <h2>Điểm chuẩn</h2>
-      {d.diemChuan.length === 0 ? (
-        <p>Chưa có dữ liệu.</p>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Phương thức</th>
-                <th>Điểm</th>
-                <th>Ghi chú</th>
-                <th>Nguồn</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.diemChuan.map((r, i) => (
-                <tr key={i}>
-                  <td>{r.phuongThucTen}</td>
-                  <td>{`${r.diem} / ${r.thangDiem}`}</td>
-                  <td>{r.ghiChu ?? ""}</td>
-                  <td>
-                    <Source ten={r.nguonTen} url={r.nguonUrl} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <h2>Chỉ tiêu</h2>
-      {d.chiTieu.length === 0 ? (
-        <p>Chưa có dữ liệu.</p>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Phương thức</th>
-                <th>Chỉ tiêu</th>
-                <th>Nguồn</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.chiTieu.map((r, i) => (
-                <tr key={i}>
-                  <td>{r.phuongThucTen ?? "Chung"}</td>
-                  <td>{fmt(r.soLuong)}</td>
-                  <td>
-                    <Source ten={r.nguonTen} url={r.nguonUrl} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <h2>Học phí</h2>
-      {d.hocPhi.length === 0 ? (
-        <p>Chưa có dữ liệu.</p>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Mức</th>
-                <th>Ghi chú</th>
-                <th>Nguồn</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.hocPhi.map((r, i) => (
-                <tr key={i}>
-                  <td>{`${fmt(r.muc)} đ / ${DON_VI[r.donVi] ?? r.donVi}`}</td>
-                  <td>{[r.apDungChung ? "Áp dụng chung" : null, r.ghiChu].filter(Boolean).join(" — ")}</td>
-                  <td>
-                    <Source ten={r.nguonTen} url={r.nguonUrl} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <h2>Tổ hợp xét tuyển</h2>
-      {d.toHop.length === 0 ? (
-        <p>Chưa có dữ liệu.</p>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Tổ hợp</th>
-                <th>Môn</th>
-                <th>Nguồn</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.toHop.map((r) => (
-                <tr key={r.ma}>
-                  <td>{r.ma}</td>
-                  <td>{r.cachDoc ?? r.mon.join(", ")}</td>
-                  <td>
-                    <Source ten={r.nguonTen} url={r.nguonUrl} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <DataSection
+        title="Điểm chuẩn"
+        rows={d.diemChuan}
+        columns={[
+          { header: "Phương thức", cell: (r) => r.phuongThucTen },
+          { header: "Điểm", cell: (r) => `${r.diem} / ${r.thangDiem}` },
+          { header: "Ghi chú", cell: (r) => r.ghiChu ?? "" },
+          { header: "Nguồn", cell: (r) => <Source ten={r.nguonTen} url={r.nguonUrl} /> },
+        ]}
+      />
+      <DataSection
+        title="Chỉ tiêu"
+        rows={d.chiTieu}
+        columns={[
+          { header: "Phương thức", cell: (r) => r.phuongThucTen ?? "Chung" },
+          { header: "Chỉ tiêu", cell: (r) => fmt(r.soLuong) },
+          { header: "Nguồn", cell: (r) => <Source ten={r.nguonTen} url={r.nguonUrl} /> },
+        ]}
+      />
+      <DataSection
+        title="Học phí"
+        rows={d.hocPhi}
+        columns={[
+          { header: "Mức", cell: (r) => `${fmt(r.muc)} đ / ${DON_VI[r.donVi] ?? r.donVi}` },
+          {
+            header: "Ghi chú",
+            cell: (r) => [r.apDungChung ? "Áp dụng chung" : null, r.ghiChu].filter(Boolean).join(" — "),
+          },
+          { header: "Nguồn", cell: (r) => <Source ten={r.nguonTen} url={r.nguonUrl} /> },
+        ]}
+      />
+      <DataSection
+        title="Tổ hợp xét tuyển"
+        rows={d.toHop}
+        columns={[
+          { header: "Tổ hợp", cell: (r) => r.ma },
+          { header: "Môn", cell: (r) => r.cachDoc ?? r.mon.join(", ") },
+          { header: "Nguồn", cell: (r) => <Source ten={r.nguonTen} url={r.nguonUrl} /> },
+        ]}
+      />
     </section>
   );
 }

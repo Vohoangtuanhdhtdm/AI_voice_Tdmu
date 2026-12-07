@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { http, HttpResponse } from "msw";
@@ -16,6 +16,16 @@ const renderPage = (ma: string) =>
   );
 
 describe("NganhDetailPage", () => {
+  it("shows retry on server error and logs it", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    server.use(http.get(`${API}/api/public/nganh/7480201`, () => new HttpResponse(null, { status: 500 })));
+    renderPage("7480201");
+    expect(await screen.findByText(/Không tải được dữ liệu/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Thử lại" })).toBeInTheDocument();
+    expect(errSpy).toHaveBeenCalled();
+    errSpy.mockRestore();
+  });
+
   it("renders detail tables", async () => {
     server.use(http.get(`${API}/api/public/nganh/7480201`, () => HttpResponse.json(detail)));
     renderPage("7480201");

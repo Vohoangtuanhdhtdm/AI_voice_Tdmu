@@ -1,25 +1,32 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type AsyncState<T> =
   | { status: "loading" }
   | { status: "error" }
   | { status: "ok"; data: T };
 
-export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): [AsyncState<T>, () => void] {
+/** Tải dữ liệu; đổi `key` thì tải lại. `fn` được giữ trong ref nên không cần khai báo deps. */
+export function useAsync<T>(key: string, fn: () => Promise<T>): [AsyncState<T>, () => void] {
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
   const [state, setState] = useState<AsyncState<T>>({ status: "loading" });
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let live = true;
     setState({ status: "loading" });
-    fn().then(
-      (data) => live && setState({ status: "ok", data }),
-      () => live && setState({ status: "error" }),
+    fnRef.current().then(
+      (data) => {
+        if (live) setState({ status: "ok", data });
+      },
+      (err) => {
+        console.error(err);
+        if (live) setState({ status: "error" });
+      },
     );
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tick]);
+  }, [key, tick]);
   const retry = useCallback(() => setTick((t) => t + 1), []);
   return [state, retry];
 }

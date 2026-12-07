@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -43,6 +43,7 @@ describe("NganhListPage", () => {
   });
 
   it("network error with retry", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     let calls = 0;
     server.use(
       http.get(`${API}/api/public/nganh`, () => {
@@ -55,5 +56,7 @@ describe("NganhListPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Thử lại" }));
     await waitFor(() => expect(screen.getByText("Công nghệ thông tin")).toBeInTheDocument());
     expect(calls).toBe(2);
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    errSpy.mockRestore();
   });
 });
