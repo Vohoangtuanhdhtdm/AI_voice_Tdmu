@@ -38,7 +38,14 @@ public sealed class LiveConcurrencyGate(IOptions<LiveOptions> o)
 /// <summary>Ngân sách phút Live theo ngày lịch Việt Nam (scoped).</summary>
 public class LiveBudget(AdvisorDbContext db, IOptions<LiveOptions> o, TimeProvider clock)
 {
-    public async Task<bool> HasMinutesLeftAsync(CancellationToken ct)
+    public async Task<bool> HasMinutesLeftAsync(CancellationToken ct) =>
+        await UsedSecondsTodayAsync(ct) < (long)o.Value.DailyMinuteBudget * 60;
+
+    /// <summary>
+    /// Số giây Live đã dùng trong ngày lịch Việt Nam hiện tại (mọi hội thoại, kể cả Hỏi thử): phiên đã đóng tính theo SoGiay,
+    /// phiên đang mở tính theo thời gian đã trôi, tối đa MaxSessionMinutes.
+    /// </summary>
+    public async Task<long> UsedSecondsTodayAsync(CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         var localNow = TimeZoneInfo.ConvertTime(now, ToolText.VietnamTime);
@@ -55,7 +62,7 @@ public class LiveBudget(AdvisorDbContext db, IOptions<LiveOptions> o, TimeProvid
             var elapsed = (long)Math.Ceiling((now.UtcDateTime - DateTime.SpecifyKind(b, DateTimeKind.Utc)).TotalSeconds);
             used += Math.Clamp(elapsed, 0, cap);
         }
-        return used < (long)o.Value.DailyMinuteBudget * 60;
+        return used;
     }
 
     public async Task<LiveSessionRecord> StartAsync(Guid conversationId, string model, CancellationToken ct)

@@ -18,7 +18,10 @@ function Where() {
 }
 
 function renderAuthed(route: string) {
-  server.use(http.get("/api/admin/kb/:slug", () => HttpResponse.json([])));
+  server.use(
+    http.get("/api/admin/kb/:slug", () => HttpResponse.json([])),
+    http.get("/api/admin/thong-ke", () => new HttpResponse(null, { status: 500 })),
+  );
   authStore.setSession({ accessToken: "t", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
   return renderWithProviders(
     <>
@@ -30,12 +33,13 @@ function renderAuthed(route: string) {
 }
 
 describe("AdminLayout", () => {
-  it("redirects / to /kb/nganh and selects the Ngành menu item", async () => {
+  it("redirects / to /dashboard and selects the Dashboard menu item", async () => {
     renderAuthed("/");
     expect(await screen.findByText("Quản trị tri thức tuyển sinh TDMU")).toBeInTheDocument();
-    expect(screen.getByTestId("where")).toHaveTextContent("/kb/nganh");
-    const item = screen.getByRole("menuitem", { name: "Ngành" });
+    expect(screen.getByTestId("where")).toHaveTextContent("/dashboard");
+    const item = screen.getByRole("menuitem", { name: "Dashboard" });
     expect(item).toHaveClass("ant-menu-item-selected");
+    expect(screen.getByRole("menuitem", { name: "Ngành" })).not.toHaveClass("ant-menu-item-selected");
     expect(screen.getByText("Danh mục")).toBeInTheDocument();
     expect(screen.getByText("Số liệu")).toBeInTheDocument();
   });

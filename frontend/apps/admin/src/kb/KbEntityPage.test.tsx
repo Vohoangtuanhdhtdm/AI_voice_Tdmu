@@ -24,12 +24,30 @@ afterEach(() => {
 });
 
 // Render trang trực tiếp (không qua layout) cho nhanh.
-const renderAt = (route: string) => {
-  const slug = route.replace("/kb/", "") as "nganh" | "phuong-thuc";
+const renderAt = (route: string | { pathname: string; state?: unknown }) => {
+  const path = typeof route === "string" ? route : route.pathname;
+  const slug = path.replace("/kb/", "") as "nganh" | "phuong-thuc" | "faq";
   return renderWithProviders(<KbEntityPage config={entityConfigs[slug]!} />, { route });
 };
 
 describe("KbEntityPage", () => {
+  it("opens create modal from prefill state", async () => {
+    server.use(http.get("/api/admin/kb/faq", () => HttpResponse.json([])));
+    renderAt({
+      pathname: "/kb/faq",
+      state: { prefill: { cauHoi: "Học phí CNTT?", traLoi: "20 triệu", khongCoField: "x" } },
+    });
+    expect(await screen.findByRole("dialog", { name: "Thêm mới: Câu hỏi thường gặp" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Câu hỏi")).toHaveValue("Học phí CNTT?");
+  });
+
+  it("no state, no modal", async () => {
+    server.use(http.get("/api/admin/kb/faq", () => HttpResponse.json([])));
+    renderAt("/kb/faq");
+    await screen.findByRole("button", { name: "Thêm mới" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("Lists_rows_and_creates_record", async () => {
     let posted: unknown = null;
     server.use(

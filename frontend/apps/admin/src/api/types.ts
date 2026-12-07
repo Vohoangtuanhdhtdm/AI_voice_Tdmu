@@ -144,3 +144,64 @@ export interface TaiLieuDto {
   nguonTen: string | null;
   nguonUrl: string | null;
 }
+
+export interface ConversationListItem {
+  id: string;
+  kenhDauTien: string;
+  batDau: string;
+  soTin: number;
+  cauHoiDau: string | null;
+  coDanhGiaXau: boolean;
+  coKhongTimThay: boolean;
+  coTicket: boolean;
+}
+
+export interface ConversationList {
+  items: ConversationListItem[];
+  total: number;
+}
+
+export interface ToolCallView {
+  name: string;
+  args?: unknown;
+  ket_qua?: string | null;
+}
+
+export interface MessageView {
+  id: string;
+  vaiTro: "user" | "assistant";
+  kenh: string;
+  noiDung: string;
+  toolCalls: ToolCallView[] | null;
+  latencyMs: Record<string, unknown> | null;
+  danhGia: -1 | 0 | 1;
+  coLoi: boolean;
+  taoLuc: string;
+}
+
+export type TicketStatus = "moi" | "dang_xu_ly" | "xong";
+
+export interface TicketList {
+  items: TicketView[];
+  total: number;
+}
+
+export interface TicketView {
+  id: string;
+  conversationId: string | null;
+  hoTen: string;
+  lienHe: string;
+  lyDo: string;
+  trangThai: string;
+  taoLuc: string;
+}
+
+export interface ConversationDetail {
+  id: string;
+  kenhDauTien: string;
+  batDau: string;
+  userAgent: string | null;
+  dongYGiongNoi: boolean;
+  messages: MessageView[];
+  tickets: TicketView[];
+}

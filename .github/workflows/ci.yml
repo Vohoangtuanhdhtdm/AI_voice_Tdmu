@@ -70,13 +70,31 @@ jobs:
           name: playwright-test-results
           path: frontend/apps/admin/test-results
           if-no-files-found: ignore
+      # `!cancelled()`: lỗi e2e của admin không che kết quả widget và showcase.
       # Widget: e2e không cần backend (API và /ws/live được giả trong test), rồi kiểm tra kích thước bản build.
       - run: pnpm -C frontend/packages/widget exec playwright install chromium
+        if: ${{ !cancelled() }}
       - run: pnpm -C frontend/packages/widget e2e
+        if: ${{ !cancelled() }}
       - run: pnpm -C frontend/packages/widget size
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: widget-playwright-test-results
           path: frontend/packages/widget/test-results
+          if-no-files-found: ignore
+      # Showcase: bản build chép widget từ packages/widget/dist (bước `size` ở trên đã build widget;
+      # build lại tường minh để không phụ thuộc thứ tự). E2E giả mọi /api/public/**, không cần backend.
+      - run: pnpm -C frontend/packages/widget build
+        if: ${{ !cancelled() }}
+      - run: pnpm -C frontend/apps/showcase exec playwright install chromium
+        if: ${{ !cancelled() }}
+      - run: pnpm -C frontend/apps/showcase e2e
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: showcase-playwright-test-results
+          path: frontend/apps/showcase/test-results
           if-no-files-found: ignore
