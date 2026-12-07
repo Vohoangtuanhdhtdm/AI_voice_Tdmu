@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Tdmu.Advisor.Api.Features.Conversations;
 using Tdmu.Advisor.Api.Features.Live;
 using Tdmu.Advisor.Api.Infrastructure;
@@ -430,18 +431,54 @@ public class LiveSessionRunnerTests(ApiFactory f)
         Assert.True(assistant.CoLoi);
     }
 
-    private async Task WaitForOpenedAsync(int count)
+    /// <summary>Tua đồng hồ từng bước nhỏ (cho qua thời gian chờ trước khi nối lại Gemini) tới khi <paramref name="done"/> đúng.
+    /// Bước nhỏ để không chạm hạn im lặng của client.</summary>
+    private async Task AdvanceUntilAsync(Func<bool> done, string what)
     {
         var deadline = DateTime.UtcNow + Wait;
-        while (f.Live.Opened.Count < count)
+        while (!done())
         {
-            if (DateTime.UtcNow > deadline) throw new TimeoutException($"Chưa mở đủ {count} phiên Gemini");
+            if (DateTime.UtcNow > deadline) throw new TimeoutException(what);
+            f.Clock.Advance(TimeSpan.FromMilliseconds(50));
             await Task.Delay(10);
         }
     }
 
+    private Task WaitForOpenedAsync(int count) =>
+        AdvanceUntilAsync(() => f.Live.Opened.Count >= count, $"Chưa mở đủ {count} phiên Gemini");
+
+    private static FakeLiveSession ClosedSession()
+    {
+        var s = new FakeLiveSession();
+        s.Complete();
+        return s;
+    }
+
+    private async Task<LiveSessionRecord> LiveRecordAsync(Guid conversationId)
+    {
+        using var s = f.Services.CreateScope();
+        return await s.ServiceProvider.GetRequiredService<AdvisorDbContext>().Set<LiveSessionRecord>().AsNoTracking()
+            .SingleAsync(r => r.ConversationId == conversationId);
+    }
+
     [Fact]
     public async Task Session_time_cap_sends_het_thoi_gian_and_closes()
+    {
+        // Tua 10 phút một lần sẽ chạm hạn im lặng của client trước: tắt hạn đó trong test này.
+        var options = f.Services.GetRequiredService<IOptions<LiveOptions>>().Value;
+        var idle = options.ClientIdleSeconds;
+        options.ClientIdleSeconds = 0;
+        try
+        {
+            await TimeCapAsync();
+        }
+        finally
+        {
+            options.ClientIdleSeconds = idle;
+        }
+    }
+
+    private async Task TimeCapAsync()
     {
         var (ws, convId, session) = await StartAsync();
         session.Emit(new LiveInputTranscript("Cho mình hỏi"));
@@ -515,7 +552,9 @@ public class LiveSessionRunnerTests(ApiFactory f)
         f.Live.FailConnect = new GeminiUnavailableException(503);
         session.Fail(new GeminiUnavailableException(503));
 
-        var frames = await ReceiveUntilCloseAsync(ws);
+        var receive = ReceiveUntilCloseAsync(ws);
+        await AdvanceUntilAsync(() => receive.IsCompleted, "Chưa nhận khung đóng"); // qua thời gian chờ trước khi nối lại
+        var frames = await receive;
         Assert.Equal("fallback_to_chat", frames[^2].Type);
         Assert.Equal("gemini_loi", (string?)frames[^2].Json!["reason"]);
         Assert.Equal(WebSocketCloseStatus.NormalClosure, frames[^1].Close);
@@ -552,5 +591,111 @@ public class LiveSessionRunnerTests(ApiFactory f)
         Assert.DoesNotContain(frames, x => x.Type == "fallback_to_chat");
         Assert.True(first.Disposed && second.Disposed);
         Assert.False(Assert.Single(await MessagesAsync(convId)).CoLoi);
+    }
+
+    [Fact]
+    public async Task Silent_client_ends_session_after_idle_timeout()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveOutputTranscript("Xin chào "));
+        // Runner đã chuyển khung đầu tiên: hạn im lặng đã được hẹn giờ.
+        Assert.Equal("transcript_out", (await ReceiveAsync(ws)).Type);
+        f.Clock.Advance(TimeSpan.FromSeconds(14));
+        await Task.Delay(100);
+        Assert.False(session.Disposed);
+
+        f.Clock.Advance(TimeSpan.FromSeconds(1));
+        await DrainAsync();
+        Assert.NotNull((await LiveRecordAsync(convId)).KetThuc);
+        var assistant = Assert.Single(await MessagesAsync(convId), m => m.VaiTro == "assistant");
+        Assert.Equal("Xin chào", assistant.NoiDung);
+        Assert.False(assistant.CoLoi);
+    }
+
+    [Fact]
+    public async Task Client_frame_resets_idle_timeout()
+    {
+        var (ws, convId, session) = await StartAsync();
+        session.Emit(new LiveOutputTranscript("Xin chào"));
+        Assert.Equal("transcript_out", (await ReceiveAsync(ws)).Type);
+        f.Clock.Advance(TimeSpan.FromSeconds(10));
+        await ws.SendAsync(new byte[1280], WebSocketMessageType.Binary, true, CancellationToken.None);
+        await session.WaitUntilAsync(x => x.Audio.Count == 1, Wait);
+
+        f.Clock.Advance(TimeSpan.FromSeconds(10)); // 20 giây từ đầu, 10 giây từ khung audio
+        await Task.Delay(100);
+        Assert.False(session.Disposed);
+
+        f.Clock.Advance(TimeSpan.FromSeconds(5));
+        await DrainAsync();
+        Assert.NotNull((await LiveRecordAsync(convId)).KetThuc);
+    }
+
+    [Fact]
+    public async Task Reconnect_waits_backoff_before_connecting()
+    {
+        var (ws, _, first) = await StartAsync();
+        first.Emit(new LiveResumptionHandle("h1"));
+        Assert.Equal("resume_handle", (await ReceiveAsync(ws)).Type);
+        first.Complete();
+        await Task.Delay(200); // runner đã thấy Gemini mất và đang chờ
+        f.Clock.Advance(TimeSpan.FromMilliseconds(249));
+        await Task.Delay(100);
+        Assert.Single(f.Live.Connects);
+
+        f.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        await WaitForOpenedAsync(2);
+        await StopAsync(ws);
+    }
+
+    [Fact]
+    public async Task Reconnects_without_events_give_up_after_three_attempts()
+    {
+        var (ws, convId, first) = await StartAsync();
+        for (var i = 0; i < 5; i++) f.Live.Sessions.Enqueue(ClosedSession);
+        first.Emit(new LiveResumptionHandle("h1"));
+        Assert.Equal("resume_handle", (await ReceiveAsync(ws)).Type);
+        first.Complete();
+
+        var receive = ReceiveUntilCloseAsync(ws);
+        await AdvanceUntilAsync(() => receive.IsCompleted, "Chưa nhận khung đóng");
+        var frames = await receive;
+        Assert.Equal("fallback_to_chat", frames[^2].Type);
+        Assert.Equal("gemini_loi", (string?)frames[^2].Json!["reason"]);
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, frames[^1].Close);
+        await DrainAsync();
+
+        Assert.Equal(4, f.Live.Connects.Count); // phiên đầu + 3 lần nối lại
+        Assert.All(f.Live.Connects.Skip(1), c => Assert.Equal("h1", c.ResumeHandle));
+        Assert.All(f.Live.Opened, x => Assert.True(x.Disposed));
+        Assert.NotNull((await LiveRecordAsync(convId)).KetThuc);
+    }
+
+    [Fact]
+    public async Task Event_from_new_session_resets_reconnect_attempts()
+    {
+        var (ws, _, first) = await StartAsync();
+        f.Live.Sessions.Enqueue(ClosedSession);
+        f.Live.Sessions.Enqueue(ClosedSession);
+        f.Live.Sessions.Enqueue(() =>
+        {
+            var s = new FakeLiveSession();
+            s.Emit(new LiveResumptionHandle("h2"));
+            s.Complete();
+            return s;
+        });
+        for (var i = 0; i < 3; i++) f.Live.Sessions.Enqueue(ClosedSession);
+        first.Emit(new LiveResumptionHandle("h1"));
+        Assert.Equal("resume_handle", (await ReceiveAsync(ws)).Type);
+        first.Complete();
+
+        var receive = ReceiveUntilCloseAsync(ws);
+        await AdvanceUntilAsync(() => receive.IsCompleted, "Chưa nhận khung đóng");
+        var frames = await receive;
+        Assert.Equal("fallback_to_chat", frames[^2].Type);
+        await DrainAsync();
+        // 2 phiên rỗng, 1 phiên có sự kiện (đếm lại từ đầu), rồi thêm 3 phiên rỗng.
+        Assert.Equal(7, f.Live.Connects.Count);
+        Assert.Equal(["h1", "h1", "h1", "h2", "h2", "h2"], f.Live.Connects.Skip(1).Select(c => c.ResumeHandle));
     }
 }

@@ -21,14 +21,19 @@ public record LiveSessionContext(Guid ConversationId, KbScope Scope, string Syst
 /// client → Gemini chỉ chuyển audio; Gemini → client chuyển audio/transcript, chạy tool, chốt và lưu từng lượt.
 /// Mọi lần ghi DB (qua <see cref="ConversationStore"/>, dùng chung DbContext của request với LiveBudget) chỉ diễn ra
 /// trong vòng Gemini → client hoặc khi vòng đó đã dừng, không bao giờ đồng thời.
-/// Phiên giới hạn <c>Live:MaxSessionMinutes</c> (đo bằng <see cref="TimeProvider"/>). Gemini gửi GoAway hoặc rớt luồng thì
-/// nối lại một lần bằng resume handle mới nhất, không báo client; mỗi lần nối lại thành công được thêm một lần cho lần rớt sau.
+/// Phiên giới hạn <c>Live:MaxSessionMinutes</c> (đo bằng <see cref="TimeProvider"/>); client im lặng (không gửi khung nào)
+/// quá <c>Live:ClientIdleSeconds</c> thì kết thúc như client đã đóng, để client nửa sống không giữ chỗ, phiên Gemini và ngân sách.
+/// Gemini gửi GoAway hoặc rớt luồng thì nối lại bằng resume handle mới nhất, không báo client, chờ 250 ms × lần thử trước mỗi
+/// lần; tối đa <see cref="MaxReconnectsWithoutEvent"/> lần liên tiếp mà phiên mới chưa gửi sự kiện nào (sự kiện đầu tiên của
+/// phiên mới đặt lại bộ đếm).
 /// </summary>
 public class LiveSessionRunner(
     ToolRegistry tools, ConversationStore store, AdvisorDbContext db, ILiveClient live, IOptions<LiveOptions> options,
     TimeProvider clock, ILogger<LiveSessionRunner> log)
 {
     public const string TimeCapCode = "het_thoi_gian";
+    public const int MaxReconnectsWithoutEvent = 3;
+    public static readonly TimeSpan ReconnectBackoff = TimeSpan.FromMilliseconds(250);
 
     /// <summary>Vì sao vòng Gemini → client dừng. <see cref="Error"/> chỉ có khi <see cref="Kind"/> là Failed.</summary>
     private enum GeminiEndKind { Cancelled, Closed, Failed, GoAway }
@@ -37,6 +42,10 @@ public class LiveSessionRunner(
 
     private volatile ILiveSession? _current;
     private volatile string? _latestHandle;
+    /// <summary>Số lần nối lại liên tiếp mà phiên mới chưa gửi sự kiện nào. Chỉ vòng Gemini và RunAsync (khi vòng đó đã dừng) chạm.</summary>
+    private int _reconnectsWithoutEvent;
+    /// <summary>Timestamp (<see cref="TimeProvider"/>) của khung client gần nhất.</summary>
+    private long _lastClientFrame;
 
     /// <summary>Phiên Gemini đang dùng (sau khi nối lại thì khác <see cref="LiveSessionContext.Gemini"/>). Các phiên bị thay đã được
     /// runner dispose; endpoint dispose phiên này sau khi chốt live_session.</summary>
@@ -59,6 +68,8 @@ public class LiveSessionRunner(
         var cap = maxMinutes > 0
             ? Task.Delay(TimeSpan.FromMinutes(maxMinutes), clock, stop.Token)
             : Task.Delay(Timeout.Infinite, stop.Token);
+        _lastClientFrame = clock.GetTimestamp();
+        var watchdog = WatchClientAsync(ctx, stop, options.Value.ClientIdleSeconds);
         var clientLoop = PumpClientAsync(socket, stop.Token);
         var geminiLoop = PumpGeminiAsync(socket, ctx, ctx.Gemini, turn, toolContext, geminiStop.Token, stop.Token);
         Exception? failure = null;
@@ -97,7 +108,7 @@ public class LiveSessionRunner(
         try
         {
             // Hai vòng tự nuốt lỗi do chính ta hủy; lỗi còn lại là lỗi thật.
-            await Task.WhenAll(clientLoop, geminiLoop);
+            await Task.WhenAll(clientLoop, geminiLoop, watchdog);
         }
         catch (Exception ex)
         {
@@ -119,22 +130,53 @@ public class LiveSessionRunner(
     }
 
     /// <summary>
-    /// Gemini mất (GoAway, ReceiveAsync ném lỗi đã ánh xạ, hoặc Gemini tự đóng phiên). Có resume handle thì nối lại một lần, cùng
+    /// Client im lặng quá <paramref name="seconds"/> giây (đo bằng <see cref="TimeProvider"/>): hủy <paramref name="stop"/>, phiên
+    /// kết thúc như client đã đóng (hủy lần nhận WebSocket sẽ abort socket). <paramref name="seconds"/> &lt;= 0 thì tắt.
+    /// </summary>
+    private async Task WatchClientAsync(LiveSessionContext ctx, CancellationTokenSource stop, int seconds)
+    {
+        if (seconds <= 0) return;
+        var limit = TimeSpan.FromSeconds(seconds);
+        try
+        {
+            while (true)
+            {
+                var idle = clock.GetElapsedTime(Interlocked.Read(ref _lastClientFrame));
+                if (idle >= limit)
+                {
+                    log.LogInformation("Phiên Live {LiveSessionId} kết thúc: client im lặng quá {Seconds} giây", ctx.LiveSessionId, seconds);
+                    stop.Cancel();
+                    return;
+                }
+                await Task.Delay(limit - idle, clock, stop.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Phiên đã kết thúc vì lý do khác.
+        }
+    }
+
+    /// <summary>
+    /// Gemini mất (GoAway, ReceiveAsync ném lỗi đã ánh xạ, hoặc Gemini tự đóng phiên). Có resume handle và chưa quá
+    /// <see cref="MaxReconnectsWithoutEvent"/> lần nối lại liên tiếp không có sự kiện thì chờ 250 ms × lần thử rồi nối lại, cùng
     /// model, và trả về phiên mới (lượt dở giữ nguyên, client không được báo); việc nối lại không chạm DB nên an toàn dù vòng
-    /// client vẫn chạy. Không có handle hoặc nối lại thất bại: lưu phần dở với <c>CoLoi = true</c>,
+    /// client vẫn chạy. Không có handle, hết lượt thử hoặc nối lại thất bại: lưu phần dở với <c>CoLoi = true</c>,
     /// báo <c>fallback_to_chat gemini_loi</c>, đóng 1000 và trả về null.
     /// </summary>
     private async Task<ILiveSession?> OnGeminiLostAsync(LiveSocket socket, LiveSessionContext ctx, Turn turn, GeminiEnd end, CancellationToken ct)
     {
         // Chỉ ghi thông điệp đã ánh xạ, không ghi exception gốc (URL của SDK Live có thể chứa key).
         var reason = end.Kind == GeminiEndKind.GoAway ? "GoAway" : end.Error?.Message ?? "Gemini đóng phiên";
-        if (_latestHandle is { } handle)
+        if (_latestHandle is { } handle && _reconnectsWithoutEvent < MaxReconnectsWithoutEvent)
         {
+            var attempt = ++_reconnectsWithoutEvent;
             try
             {
+                await Task.Delay(ReconnectBackoff * attempt, clock, ct);
                 var next = await live.ConnectAsync(
                     LiveEndpoints.SessionConfig(ctx.Model, ctx.SystemInstruction, tools, options.Value, handle), ct);
-                log.LogInformation("Phiên Live {LiveSessionId} đã nối lại Gemini sau: {Reason}", ctx.LiveSessionId, reason);
+                log.LogInformation("Phiên Live {LiveSessionId} đã nối lại Gemini (lần {Attempt}) sau: {Reason}", ctx.LiveSessionId, attempt, reason);
                 return next;
             }
             catch (Exception ex) when (ex is GeminiUnavailableException or GeminiNotConfiguredException
@@ -168,7 +210,9 @@ public class LiveSessionRunner(
         {
             while (true)
             {
-                switch (await socket.ReceiveAsync(ct))
+                var frame = await socket.ReceiveAsync(ct);
+                Interlocked.Exchange(ref _lastClientFrame, clock.GetTimestamp());
+                switch (frame)
                 {
                     case ClientClosed:
                         return;
@@ -202,6 +246,7 @@ public class LiveSessionRunner(
         {
             await foreach (var e in gemini.ReceiveAsync(ct))
             {
+                _reconnectsWithoutEvent = 0;
                 switch (e)
                 {
                     case LiveAudio a:
