@@ -1,0 +1,5 @@
+runs/
+audio/*
+!audio/manifest.jsonl
+!audio/README.md
+.env
