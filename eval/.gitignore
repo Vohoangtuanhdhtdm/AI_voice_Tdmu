@@ -3,3 +3,5 @@ audio/*
 !audio/manifest.jsonl
 !audio/README.md
 .env
+user_study/*
+!user_study/sus_mau.csv

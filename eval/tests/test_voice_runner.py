@@ -247,8 +247,6 @@ def test_run_skips_done_and_records_missing_file_as_error(tmp_path):
         AudioSample("a003", "thieu.wav", "y", "NV02", "bac", "on", None),  # thiếu file
     ]
     out = tmp_path / "r.jsonl"
-    runlog.begin_run(out, "voice", "live-3-8", "ws://x", None)
-    runlog.append_record(out, {"id": "a001", "error": None})
 
     async def scenario(ws, seen):
         await read_until_silence_done(ws, seen, 1280 + 25 * FRAME)
@@ -257,6 +255,9 @@ def test_run_skips_done_and_records_missing_file_as_error(tmp_path):
 
     async def go():
         async with fake_server(scenario) as (url, _):
+            # Lần chạy trước cùng máy chủ (resume từ chối base_url khác)
+            runlog.begin_run(out, "voice", "live-3-8", url, None)
+            runlog.append_record(out, {"id": "a001", "error": None})
             return await run(samples, audio, out, url, "live-3-8", per_minute=60000,
                              server_config=None, realtime=False)
 

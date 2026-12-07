@@ -95,3 +95,16 @@ def test_user_study_cli_30_people_and_errors(tmp_path, capsys):
     assert user_study.main([str(tmp_path / "none.csv"), "--out-dir", str(out)]) == 2
     write_csv(p, [])
     assert user_study.main([str(p), "--out-dir", str(out)]) == 2
+
+
+def test_load_rejects_example_row_from_template(tmp_path):
+    p = tmp_path / "kq.csv"
+    write_csv(p, [row("ND02", [3] * 10), row("ND01", [3] * 10, ghi_chu="Dòng ví dụ: xóa trước khi dùng.")])
+    with pytest.raises(ValueError, match="dòng 3.*xóa dòng ví dụ"):
+        load_responses(p)
+
+
+def test_template_example_row_is_rejected():
+    from pathlib import Path
+    with pytest.raises(ValueError, match="dòng 2"):
+        load_responses(Path(user_study.__file__).parent / "user_study" / "sus_mau.csv")

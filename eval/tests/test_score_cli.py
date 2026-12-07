@@ -136,3 +136,40 @@ def test_error_record_without_loi_grade_exit_2(tmp_path):
     append_record(a, {"id": "q1", "cau_hoi": "?", "tra_loi": "", "error": "timeout", "tools": [],
                       "latency_first_ms": None, "latency_total_ms": 1.0})
     assert run(tmp_path, "text", a)[0] == 2
+
+
+def test_warns_when_can_cham_tay_remains(tmp_path, capsys):
+    a = make_run(tmp_path)
+    _rewrite_grades(tmp_path, [_g("q1"), {**_g("q2", "can_cham_tay"), "dung": None}])
+    code, _ = run(tmp_path, "text", a)
+    assert code == 0
+    err = capsys.readouterr().err
+    assert "can_cham_tay" in err and "1" in err
+
+
+def _voice_run(tmp_path, name, grades):
+    p = tmp_path / f"{name}.jsonl"
+    append_meta(p, RunMeta("voice", "live-a", "2027-03-01T10:00:00Z", "http://x", None))
+    append_record(p, {"id": f"{name}1", "transcript_chuan": "xin chào", "transcript_in": "xin chào",
+                      "transcript_out": "x", "tools": [], "latency_ms": 900.0, "mien": "bac",
+                      "tap_am": "on", "nguoi_noi": "N1", "question_id": "q1", "error": None})
+    if grades:
+        write_jsonl(tmp_path / f"{name}.grades.jsonl", [{**_g(f"{name}1"), "question_id": "q1"}])
+    return p
+
+
+def test_voice_partial_grades_warns_and_skips_graded_metrics(tmp_path, capsys):
+    a = _voice_run(tmp_path, "VA", grades=True)
+    b = _voice_run(tmp_path, "VB", grades=False)
+    code, out = run(tmp_path, "voice", a, b)
+    assert code == 0
+    err = capsys.readouterr().err
+    assert "VB.grades.jsonl" in err and "bỏ qua" in err
+    d = json.loads((out / "2027-03-01_live-a.json").read_text(encoding="utf-8"))
+    assert "tyLeDung" not in d["chiSo"] and "wer" in d["chiSo"]
+
+
+def test_voice_without_any_grades_does_not_warn(tmp_path, capsys):
+    a = _voice_run(tmp_path, "VA", grades=False)
+    assert run(tmp_path, "voice", a)[0] == 0
+    assert "grades" not in capsys.readouterr().err

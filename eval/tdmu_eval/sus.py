@@ -43,6 +43,8 @@ def load_responses(path) -> list[dict]:
             raise ValueError(f"thiếu cột: {', '.join(thieu)}")
         rows, seen = [], set()
         for dong, r in enumerate(reader, 2):
+            if (r["ghi_chu"] or "").strip().startswith("Dòng ví dụ"):
+                raise ValueError(f"dòng {dong}: đây là dòng ví dụ của sus_mau.csv; hãy xóa dòng ví dụ trước khi nhập")
             ma = (r["ma"] or "").strip()
             if not MA_RE.match(ma):
                 raise ValueError(f"dòng {dong}: mã '{ma}' phải là mã ẩn danh dạng ND01 (không ghi họ tên)")

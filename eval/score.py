@@ -58,6 +58,7 @@ def _load(kenh: str, runs: list[str]):
     """Gộp các file thô: bản ghi/điểm của file sau thắng. Trả (meta đầu, ngày sớm nhất, bản ghi, điểm|None)."""
     metas, records, grades = [], {}, {}
     have_grades = True
+    missing: list[Path] = []
     for r in runs:
         path = Path(r)
         meta, recs = read_run(path)
@@ -70,6 +71,7 @@ def _load(kenh: str, runs: list[str]):
             grades.update({g["id"]: g for g in _read_grades(gp)})
         else:
             have_grades = False
+            missing.append(gp)
             if kenh == "text":
                 raise ScoreError(f"chưa có {gp}; chạy `judge.py llm {r}` trước")
     first = metas[0]
@@ -77,6 +79,9 @@ def _load(kenh: str, runs: list[str]):
         raise ScoreError("các file có cau_hinh khác nhau: " + ", ".join(sorted({m.cau_hinh for m in metas})))
     if any(m.cau_hinh_may_chu != first.cau_hinh_may_chu for m in metas):
         raise ScoreError("các file có cau_hinh_may_chu khác nhau; không trộn kết quả của hai máy chủ")
+    if grades and missing:
+        print("Cảnh báo: chỉ một số file voice có điểm chấm; bỏ qua các chỉ số chấm (tyLeDung, ...). "
+              "Thiếu: " + ", ".join(str(p) for p in missing), file=sys.stderr)
     earliest = min(metas, key=lambda m: m.bat_dau)
     return first, earliest, list(records.values()), (list(grades.values()) if have_grades else None)
 
@@ -100,6 +105,10 @@ def main(argv=None) -> int:
             chi_so, chi_tiet = text_metrics(records, grades, questions)
         else:
             chi_so, chi_tiet = voice_metrics(records, grades, questions)
+        if chi_tiet.get("canChamTay"):
+            print(f"Cảnh báo: còn {chi_tiet['canChamTay']} câu can_cham_tay không tính vào tyLeDung; "
+                  "chạy lại `judge.py llm` hoặc chấm tay (`xuat-mau` luôn kèm các câu này) rồi `nhap-tay`.",
+                  file=sys.stderr)
         if meta.cau_hinh_may_chu is not None:
             chi_tiet["cauHinhMayChu"] = meta.cau_hinh_may_chu
         path = write_result(args.out_dir, args.ngay or _ngay_vn(earliest.bat_dau), meta.cau_hinh,

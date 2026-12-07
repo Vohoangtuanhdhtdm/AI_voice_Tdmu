@@ -4,9 +4,13 @@ import pytest
 
 from tdmu_eval.dataset import Question
 from tdmu_eval.judge import (
-    JUDGE_PROMPT, FakeJudge, Verdict, agreement, export_manual_csv, grade_run,
+    FakeJudge, Verdict, agreement, build_prompt, export_manual_csv, grade_run,
     import_manual_csv, merge, parse_verdict, sample_for_manual,
 )
+
+
+def no_sleep(_s):
+    pass
 
 
 def q(qid, loai="so_lieu", so_lieu=("25,5",)):
@@ -38,9 +42,15 @@ def test_parse_verdict_rejects_missing_keys_and_non_bool(raw):
 
 def test_prompt_contains_question_reference_figures_and_answer():
     cau = q("a", so_lieu=("25,5", "A00"))
-    p = JUDGE_PROMPT.format(cau_hoi=cau.cau_hoi, dap_an=cau.dap_an, so_lieu="; ".join(cau.so_lieu), tra_loi="TL-XYZ")
+    p = build_prompt(cau, "TL-XYZ")
     for s in ("Câu hỏi a?", "Đáp án a", "25,5; A00", "TL-XYZ", "sai_so_lieu", "tu_choi"):
         assert s in p
+
+
+def test_prompt_names_tdmu():
+    p = build_prompt(q("a"), "x")
+    assert "Thủ Dầu Một" in p
+    assert "Phạm Ngọc Thạch" not in p
 
 
 class Boom(FakeJudge):
@@ -80,11 +90,11 @@ def test_grade_run_retries_once_then_succeeds():
                 raise TimeoutError("secret-key-123")
             return V_OK
 
-    out = grade_run([text_rec("a")], {"a": q("a")}, Flaky())
+    out = grade_run([text_rec("a")], {"a": q("a")}, Flaky(), sleep=no_sleep)
     assert out[0]["nguon_cham"] == "llm" and out[0]["dung"] is True
 
 
-def test_grade_run_marks_can_cham_tay_after_two_bad_responses():
+def test_grade_run_marks_can_cham_tay_after_three_bad_responses():
     class Garbage:
         n = 0
 
@@ -97,13 +107,84 @@ def test_grade_run_marks_can_cham_tay_after_two_bad_responses():
             raise RuntimeError("Authorization: Bearer secret-key-123")
 
     g = Garbage()
-    out = grade_run([text_rec("a")], {"a": q("a")}, g)
-    assert g.n == 2
+    out = grade_run([text_rec("a")], {"a": q("a")}, g, sleep=no_sleep)
+    assert g.n == 3
     assert out[0]["nguon_cham"] == "can_cham_tay"
     assert out[0]["dung"] is None and out[0]["sai_so_lieu"] is None and out[0]["tu_choi"] is None
-    out = grade_run([text_rec("a")], {"a": q("a")}, Raises())
+    out = grade_run([text_rec("a")], {"a": q("a")}, Raises(), sleep=no_sleep)
     assert out[0]["ly_do"] == "RuntimeError"
     assert "secret" not in str(out)
+
+
+def test_backoff_waits_5_then_30_seconds_over_three_attempts():
+    class Raises:
+        n = 0
+
+        def grade(self, qq, tra_loi):
+            self.n += 1
+            raise TimeoutError("quá hạn")
+
+    waits = []
+    j = Raises()
+    out = grade_run([text_rec("a")], {"a": q("a")}, j, sleep=waits.append)
+    assert j.n == 3
+    assert waits == [5, 30]
+    assert out[0]["nguon_cham"] == "can_cham_tay"
+
+
+def test_backoff_stops_sleeping_after_success():
+    class Flaky:
+        n = 0
+
+        def grade(self, qq, tra_loi):
+            self.n += 1
+            if self.n < 3:
+                raise TimeoutError("x")
+            return V_OK
+
+    waits = []
+    out = grade_run([text_rec("a")], {"a": q("a")}, Flaky(), sleep=waits.append)
+    assert waits == [5, 30] and out[0]["nguon_cham"] == "llm"
+
+
+def test_grade_run_paces_judge_calls_by_rpm():
+    now = [0.0]
+    waits = []
+
+    def sleep(s):
+        waits.append(s)
+        now[0] += s
+
+    qs = {i: q(i) for i in "abc"}
+    recs = [text_rec("a"), text_rec("b", error="HTTP 500"), text_rec("c")]
+    grade_run(recs, qs, FakeJudge({"a": V_OK, "c": V_OK}), rpm=30, sleep=sleep, clock=lambda: now[0])
+    assert waits == [2.0]  # chỉ giãn giữa hai lần gọi giám khảo; câu lỗi không gọi
+
+
+def _llm(i, nguon="llm", dung=True):
+    return {"id": i, "question_id": i, "dung": dung, "sai_so_lieu": False, "tu_choi": False,
+            "ly_do": "", "nguon_cham": nguon}
+
+
+def test_grade_run_resume_skips_consistent_grades_and_reports_new_ones():
+    qs = {i: q(i) for i in "abcde"}
+    recs = [text_rec("a"), text_rec("b"), text_rec("c"), text_rec("d"), text_rec("e", error="HTTP 500")]
+    existing = {
+        "a": _llm("a"),                                    # đã chấm, khớp: giữ
+        "b": {**_llm("b", "tay", dung=False), "dung_llm": True},  # điểm tay khớp: giữ, không chấm lại
+        "c": {**_llm("c", "can_cham_tay"), "dung": None},   # cần chấm tay: chấm lại
+        "d": _llm("d", "loi"),                             # nhãn loi nhưng bản ghi hết lỗi: chấm lại
+        "e": _llm("e"),                                    # bản ghi lỗi nhưng điểm llm: chấm lại thành loi
+    }
+    judge = FakeJudge({"c": V_OK, "d": Verdict(False, False, True, "từ chối")})
+    new = []
+    out = grade_run(recs, qs, judge, existing=existing, on_grade=new.append, sleep=no_sleep)
+    assert [c[0] for c in judge.calls] == ["c", "d"]
+    assert [g["id"] for g in out] == ["a", "b", "c", "d", "e"]
+    assert out[0] == existing["a"] and out[1] == existing["b"]
+    assert out[2]["nguon_cham"] == "llm" and out[3]["tu_choi"] is True
+    assert out[4]["nguon_cham"] == "loi"
+    assert [g["id"] for g in new] == ["c", "d", "e"]
 
 
 def make_grades(spec):
@@ -126,6 +207,14 @@ def test_sample_for_manual_is_stratified_deterministic_and_at_least_one_per_loai
     assert len(sample_for_manual(grades1, qs1)) == 1
 
 
+def test_sample_for_manual_excludes_error_and_can_cham_tay_grades():
+    qs = {i: q(i, "khau_ngu") for i in ("loi1", "tay1", "ok1")}
+    grades = [{"id": "loi1", "dung": False, "nguon_cham": "loi"},
+              {"id": "tay1", "dung": None, "nguon_cham": "can_cham_tay"},
+              {"id": "ok1", "dung": True, "nguon_cham": "llm"}]
+    assert sample_for_manual(grades, qs, frac=1.0) == ["ok1"]
+
+
 def test_sample_for_manual_voice_grades_use_question_id():
     qs = {"a": q("a")}
     grades = [{"id": "au1", "question_id": "a", "dung": True}]
@@ -142,6 +231,10 @@ def test_manual_csv_roundtrip_with_vietnamese_and_blank_rows(tmp_path):
     assert raw.startswith(b"\xef\xbb\xbf")
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
+    hint = rows.pop(0)  # dòng hướng dẫn ngay dưới tiêu đề
+    assert hint["id"].startswith("#")
+    assert "trống" in hint["cau_hoi"] and "không" in hint["cau_hoi"]
+    hint.update(dung="1")  # người chấm lỡ điền vào dòng hướng dẫn: vẫn bị bỏ qua
     assert list(rows[0]) == ["id", "loai", "cau_hoi", "dap_an", "tra_loi", "dung", "sai_so_lieu", "tu_choi", "ghi_chu"]
     assert rows[0]["tra_loi"].startswith("Điểm chuẩn") and rows[2]["tra_loi"] == "Giọng nói"
     assert rows[2]["loai"] == "so_lieu" and rows[0]["dung"] == ""
@@ -154,7 +247,7 @@ def test_manual_csv_roundtrip_with_vietnamese_and_blank_rows(tmp_path):
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
-        w.writerows(rows)
+        w.writerows([hint, *rows])
     m = import_manual_csv(path)
     assert set(m) == {"a", "b", "au1"}
     assert m["a"] == Verdict(True, False, False, "ổn")
@@ -201,3 +294,10 @@ def test_merge_prefers_manual():
     assert grades[0]["nguon_cham"] == "llm"  # không sửa đầu vào
     # Gộp lại lần hai vẫn giữ nhãn LLM gốc
     assert merge(out, manual)[0]["dung_llm"] is True
+
+
+def test_merge_keeps_error_grade():
+    loi = {"id": "a", "question_id": "a", "dung": False, "sai_so_lieu": False, "tu_choi": False,
+           "ly_do": "HTTP 500", "nguon_cham": "loi"}
+    out = merge([loi], {"a": Verdict(True, False, False, "tay")})
+    assert out == [loi]

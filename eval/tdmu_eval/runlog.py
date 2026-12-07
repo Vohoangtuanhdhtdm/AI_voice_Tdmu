@@ -84,7 +84,8 @@ def open_run(path) -> tuple[RunMeta | None, set[str]]:
 def begin_run(path, kenh: str, cau_hinh: str, base_url: str, server_config: dict | None) -> set[str]:
     """Mở hoặc tạo file kết quả cho một lần chạy, trả các id đã xong.
 
-    File mới thì ghi dòng `_meta`; file cũ có `cau_hinh` khác thì ném ValueError (không trộn cấu hình)."""
+    File mới thì ghi dòng `_meta`. File cũ thì ném ValueError (không trộn cấu hình) khi `cau_hinh` khác,
+    `base_url` khác, hoặc cấu hình máy chủ vừa lấy khác cấu hình đã ghi (chỉ so khi cả hai khác null)."""
     meta, done = open_run(path)
     if meta is None:
         append_meta(path, RunMeta(
@@ -94,4 +95,12 @@ def begin_run(path, kenh: str, cau_hinh: str, base_url: str, server_config: dict
     elif meta.cau_hinh != cau_hinh:
         raise ValueError(
             f"{path} đã chạy với cấu hình '{meta.cau_hinh}', không trộn với '{cau_hinh}'")
+    elif meta.base_url != base_url:
+        raise ValueError(
+            f"{path} đã chạy với máy chủ '{meta.base_url}', không trộn với '{base_url}'")
+    elif meta.cau_hinh_may_chu is not None and server_config is not None \
+            and meta.cau_hinh_may_chu != server_config:
+        raise ValueError(
+            f"{path}: cấu hình máy chủ hiện tại khác cấu hình đã ghi trong file "
+            f"({meta.cau_hinh_may_chu} ≠ {server_config}); không trộn kết quả, hãy ghi ra file mới")
     return done

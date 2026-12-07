@@ -55,7 +55,7 @@ def _graded(pairs: list[tuple[dict, Question]], grades: list[dict]) -> tuple[dic
     """Bốn chỉ số chấm trên các cặp (bản ghi, câu hỏi). Điểm khớp bản ghi qua `id` của bản ghi."""
     by_id = {g["id"]: g for g in grades}
     chi_so: dict = {}
-    dung_n = dung_d = sai = labeled = tc_n = tc_d = tool_n = tool_d = tay = 0
+    dung_n = dung_d = sai = labeled = tc_n = tc_d = tool_n = tool_d = tool_all_n = tool_all_d = tay = 0
     per_loai: dict[str, dict[str, int]] = {}
     for rec, q in pairs:
         g = by_id.get(rec["id"], {})
@@ -78,8 +78,13 @@ def _graded(pairs: list[tuple[dict, Question]], grades: list[dict]) -> tuple[dic
             tc_d += 1
             tc_n += bool(tu_choi)
         if q.tool_mong_doi:
-            tool_d += 1
-            tool_n += (not err) and set(q.tool_mong_doi) <= set(rec.get("tools") or [])
+            # Spec 1.2: chỉ số chính tính trên câu hỏi số liệu; số trên mọi câu có tool để ở chiTiet.
+            ok_tool = (not err) and set(q.tool_mong_doi) <= set(rec.get("tools") or [])
+            tool_all_d += 1
+            tool_all_n += ok_tool
+            if q.loai == "so_lieu":
+                tool_d += 1
+                tool_n += ok_tool
     for rec, q in pairs:
         per_loai.setdefault(q.loai, {"soCau": 0, "d": 0, "n": 0})["soCau"] += 1
     for key, val in (("tyLeDung", _rate(dung_n, dung_d)), ("tyLeGoiToolDung", _rate(tool_n, tool_d)),
@@ -96,6 +101,9 @@ def _graded(pairs: list[tuple[dict, Question]], grades: list[dict]) -> tuple[dic
             e["tyLeDung"] = r
         theo_loai[loai] = e
     chi_tiet = {"canChamTay": tay, "theoLoai": theo_loai}
+    tool_all = _rate(tool_all_n, tool_all_d)
+    if tool_all is not None:
+        chi_tiet["tyLeGoiToolDungTatCa"] = tool_all
     manual = [g for g in grades if g.get("nguon_cham") == "tay" and isinstance(g.get("dung_llm"), bool)
               and g["id"] in {r["id"] for r, _ in pairs}]
     if manual:

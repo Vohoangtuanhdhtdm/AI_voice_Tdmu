@@ -7,6 +7,7 @@ import json
 import math
 import random
 import re
+import time
 import unicodedata
 from dataclasses import dataclass
 from typing import Protocol
@@ -14,9 +15,11 @@ from typing import Protocol
 from tdmu_eval.dataset import Question
 
 DEFAULT_JUDGE_MODEL = "gemini-3.5-flash"
+# Chờ trước lần thử thứ 2 và thứ 3; tổng cộng 3 lần rồi mới đánh dấu can_cham_tay.
+BACKOFF_S = (5, 30)
 CSV_COLUMNS = ["id", "loai", "cau_hoi", "dap_an", "tra_loi", "dung", "sai_so_lieu", "tu_choi", "ghi_chu"]
 
-JUDGE_PROMPT = """Bạn là giám khảo chấm câu trả lời của trợ lý tuyển sinh Trường Đại học Y khoa Phạm Ngọc Thạch.
+JUDGE_PROMPT = """Bạn là giám khảo chấm câu trả lời của trợ lý tuyển sinh Trường Đại học Thủ Dầu Một (TDMU).
 So câu trả lời với đáp án chuẩn, chỉ dựa trên đáp án chuẩn, không dùng kiến thức ngoài.
 
 Câu hỏi: {cau_hoi}
@@ -123,10 +126,13 @@ def _pair(rec: dict, questions_by_id: dict[str, Question]):
     return (q, rec.get("tra_loi") or "") if q else None
 
 
-def _ask(judge: Judge, q: Question, tra_loi: str) -> tuple[Verdict | None, str]:
-    """Hỏi giám khảo tối đa 2 lần. Trả (Verdict, "") hoặc (None, lý do ngắn: tên loại lỗi)."""
+def _ask(judge: Judge, q: Question, tra_loi: str, sleep=time.sleep) -> tuple[Verdict | None, str]:
+    """Hỏi giám khảo tối đa 3 lần, chờ theo BACKOFF_S giữa các lần.
+    Trả (Verdict, "") hoặc (None, lý do ngắn: tên loại lỗi)."""
     reason = "khong_phan_tich_duoc"
-    for _ in range(2):
+    for attempt in range(len(BACKOFF_S) + 1):
+        if attempt:
+            sleep(BACKOFF_S[attempt - 1])
         try:
             v = judge.grade(q, tra_loi)
         except Exception as e:  # không đưa thông điệp lỗi vào kết quả: có thể chứa khóa/header
@@ -140,33 +146,66 @@ def _ask(judge: Judge, q: Question, tra_loi: str) -> tuple[Verdict | None, str]:
     return None, reason
 
 
-def grade_run(records: list[dict], questions_by_id: dict[str, Question], judge: Judge) -> list[dict]:
+def grade_is_current(rec: dict, g: dict | None) -> bool:
+    """Điểm còn dùng được: nhãn `loi` khớp việc bản ghi có `error`, và không phải `can_cham_tay`."""
+    if g is None or g.get("nguon_cham") == "can_cham_tay":
+        return False
+    return bool(rec.get("error")) == (g.get("nguon_cham") == "loi")
+
+
+def grade_run(records: list[dict], questions_by_id: dict[str, Question], judge: Judge, *,
+              existing: dict[str, dict] | None = None, on_grade=None, rpm: float | None = None,
+              sleep=time.sleep, clock=time.perf_counter) -> list[dict]:
+    """Chấm các bản ghi; trả điểm theo thứ tự bản ghi.
+
+    - `existing`: điểm đã có theo id; điểm còn khớp (xem `grade_is_current`, kể cả điểm tay) được giữ nguyên.
+    - `on_grade`: gọi với từng điểm mới ngay khi có (để ghi dần ra file).
+    - `rpm`: giới hạn số lần gọi giám khảo mỗi phút (None = không giới hạn)."""
+    existing = existing or {}
+    interval = 60.0 / rpm if rpm else 0.0
+    last_start = None
     out = []
     for rec in records:
         pair = _pair(rec, questions_by_id)
         if pair is None:
             continue
         q, tra_loi = pair
+        old = existing.get(rec["id"])
+        if grade_is_current(rec, old):
+            out.append(old)
+            continue
         base = {"id": rec["id"], "question_id": q.id}
         if rec.get("error"):
-            out.append({**base, "dung": False, "sai_so_lieu": False, "tu_choi": False,
-                        "ly_do": str(rec["error"]), "nguon_cham": "loi"})
-            continue
-        v, reason = _ask(judge, q, tra_loi)
-        if v is None:
-            out.append({**base, "dung": None, "sai_so_lieu": None, "tu_choi": None,
-                        "ly_do": reason, "nguon_cham": "can_cham_tay"})
+            g = {**base, "dung": False, "sai_so_lieu": False, "tu_choi": False,
+                 "ly_do": str(rec["error"]), "nguon_cham": "loi"}
         else:
-            out.append({**base, "dung": v.dung, "sai_so_lieu": v.sai_so_lieu, "tu_choi": v.tu_choi,
-                        "ly_do": v.ly_do, "nguon_cham": "llm"})
+            if last_start is not None and interval:
+                wait = interval - (clock() - last_start)
+                if wait > 0:
+                    sleep(wait)
+            last_start = clock()
+            v, reason = _ask(judge, q, tra_loi, sleep)
+            if v is None:
+                g = {**base, "dung": None, "sai_so_lieu": None, "tu_choi": None,
+                     "ly_do": reason, "nguon_cham": "can_cham_tay"}
+            else:
+                g = {**base, "dung": v.dung, "sai_so_lieu": v.sai_so_lieu, "tu_choi": v.tu_choi,
+                     "ly_do": v.ly_do, "nguon_cham": "llm"}
+        if on_grade is not None:
+            on_grade(g)
+        out.append(g)
     return out
 
 
 def sample_for_manual(grades: list[dict], questions_by_id: dict[str, Question],
                       frac: float = 0.2, seed: int = 42) -> list[str]:
-    """Lấy mẫu phân tầng theo `loai`: mỗi tầng ceil(frac*n) id, ổn định theo seed."""
+    """Lấy mẫu phân tầng theo `loai`: mỗi tầng ceil(frac*n) id, ổn định theo seed.
+
+    Bỏ qua câu lỗi (`loi`, không có câu trả lời để chấm) và `can_cham_tay` (xuất riêng, không theo mẫu)."""
     strata: dict[str, list[str]] = {}
     for g in grades:
+        if g.get("nguon_cham") in ("loi", "can_cham_tay"):
+            continue
         q = questions_by_id.get(g.get("question_id", g["id"]))
         if q:
             strata.setdefault(q.loai, []).append(g["id"])
@@ -178,12 +217,20 @@ def sample_for_manual(grades: list[dict], questions_by_id: dict[str, Question],
     return [g["id"] for g in grades if g["id"] in chosen]
 
 
+HINT_ID = "#huong_dan"
+HINT_TEXT = ("Dòng hướng dẫn, không cần xóa (được bỏ qua khi nhập). Điền cả ba cột dung, sai_so_lieu, tu_choi "
+             "cho mỗi câu: 1/x/đúng = có, 0/sai = không. Để trống sai_so_lieu hoặc tu_choi nghĩa là không; "
+             "để trống dung thì câu đó coi như chưa chấm.")
+
+
 def export_manual_csv(path, ids: list[str], records: list[dict], questions_by_id: dict[str, Question]) -> None:
-    """Ghi CSV UTF-8 có BOM (Excel đọc đúng tiếng Việt); ba cột nhãn để trống cho người chấm."""
+    """Ghi CSV UTF-8 có BOM (Excel đọc đúng tiếng Việt); ba cột nhãn để trống cho người chấm.
+    Dòng đầu sau tiêu đề là dòng hướng dẫn (id `#huong_dan`), `import_manual_csv` bỏ qua nó."""
     by_id = {r["id"]: r for r in records}
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         w.writerow(CSV_COLUMNS)
+        w.writerow([HINT_ID, "", HINT_TEXT, "", "", "", "", "", ""])
         for i in ids:
             pair = _pair(by_id[i], questions_by_id) if i in by_id else None
             if pair is None:
@@ -208,11 +255,14 @@ def _flag(raw: str | None, rid: str, col: str) -> bool | None:
 
 
 def import_manual_csv(path) -> dict[str, Verdict]:
-    """Dòng chưa điền `dung` bị bỏ qua; `sai_so_lieu`/`tu_choi` để trống được hiểu là False."""
+    """Dòng chưa điền `dung` và dòng có id bắt đầu bằng `#` (hướng dẫn) bị bỏ qua;
+    `sai_so_lieu`/`tu_choi` để trống được hiểu là False."""
     out: dict[str, Verdict] = {}
     with open(path, encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f):
-            rid = row["id"]
+            rid = (row["id"] or "").strip()
+            if rid.startswith("#"):
+                continue
             dung = _flag(row.get("dung"), rid, "dung")
             if dung is None:
                 continue
@@ -237,11 +287,12 @@ def agreement(llm: dict[str, bool], manual: dict[str, bool]) -> dict:
 
 
 def merge(grades: list[dict], manual: dict[str, Verdict]) -> list[dict]:
-    """Điểm tay thắng. Nhãn LLM gốc giữ ở `dung_llm` để tính đồng thuận được lặp lại."""
+    """Điểm tay thắng, trừ điểm `loi` (bản ghi lỗi luôn giữ nhãn `loi` để khớp với trường `error`).
+    Nhãn LLM gốc giữ ở `dung_llm` để tính đồng thuận được lặp lại."""
     out = []
     for g in grades:
         v = manual.get(g["id"])
-        if v is None:
+        if v is None or g.get("nguon_cham") == "loi":
             out.append(dict(g))
             continue
         out.append({**g, "dung_llm": g.get("dung_llm", g["dung"]), "dung": v.dung,

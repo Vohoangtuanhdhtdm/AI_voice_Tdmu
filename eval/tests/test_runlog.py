@@ -105,3 +105,19 @@ def test_begin_run_rejects_mixed_configuration(tmp_path):
     begin_run(p, "voice", "a", "ws://x", None)
     with pytest.raises(ValueError):
         begin_run(p, "voice", "b", "ws://x", None)
+
+
+def test_begin_run_rejects_different_server_config_on_resume(tmp_path):
+    p = tmp_path / "a.jsonl"
+    begin_run(p, "text", "a", "http://x", {"Rag": "hybrid"})
+    with pytest.raises(ValueError, match="cấu hình máy chủ"):
+        begin_run(p, "text", "a", "http://x", {"Rag": "dense"})
+    # Một bên null (không lấy được cấu hình) thì không so được: cho chạy tiếp
+    assert begin_run(p, "text", "a", "http://x", None) == set()
+
+
+def test_begin_run_rejects_different_base_url_on_resume(tmp_path):
+    p = tmp_path / "a.jsonl"
+    begin_run(p, "text", "a", "http://x", None)
+    with pytest.raises(ValueError, match="http://y"):
+        begin_run(p, "text", "a", "http://y", None)

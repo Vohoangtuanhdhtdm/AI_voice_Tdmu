@@ -56,13 +56,13 @@ Ngưỡng độ phủ: ≥ 300 câu, ≥ 200 mẫu audio, ≥ 20 người nói, 
 ## Quy trình một lần đánh giá
 
 1. **Kiểm tra dữ liệu**: `.venv/bin/python validate.py --strict`.
-2. **Khởi động backend** (cục bộ hoặc staging) với biến môi trường của cấu hình cần đo (bảng bên dưới).
+2. **Khởi động backend** (cục bộ hoặc staging; chạy cục bộ thì backend nghe ở cổng `5110`) với biến môi trường của cấu hình cần đo (bảng bên dưới).
 3. **Chạy câu hỏi**:
-   - chat: `.venv/bin/python run_text.py --base-url http://localhost:5000 --cau-hinh hybrid-tool`;
-   - voice: `.venv/bin/python run_voice.py --ws-url ws://localhost:5000/ws/live --cau-hinh live-3-8`.
+   - chat: `.venv/bin/python run_text.py --base-url http://localhost:5110 --cau-hinh hybrid-tool`;
+   - voice: `.venv/bin/python run_voice.py --ws-url ws://localhost:5110/ws/live --cau-hinh live-3-8`.
    `run_voice.py` phát từng file WAV (16-bit mono 16 kHz, xem `audio/README.md`) qua `/ws/live` theo thời gian thực và ghi `transcript_in`/`transcript_out`, tool, độ trễ vào `runs/*_voice.jsonl`. Voice không bắt buộc có file điểm; có thì `score.py voice` thêm các chỉ số chấm.
-4. **Giám khảo LLM**: `.venv/bin/python judge.py llm runs/<file>.jsonl` (ra `runs/<file>.grades.jsonl`).
-5. **Chấm tay một mẫu**: `judge.py xuat-mau runs/<file>.jsonl` (ra `runs/<file>.manual.csv`, mẫu 20% phân tầng theo `loai`), người chấm điền các cột `dung`, `sai_so_lieu`, `tu_choi` (`1`/`x`/`đúng` hoặc `0`/`sai`), rồi `judge.py nhap-tay runs/<file>.jsonl` để gộp vào file điểm và in độ đồng thuận (tỉ lệ trùng, Cohen's kappa). Câu có điểm tay thì điểm tay thắng.
+4. **Giám khảo LLM**: `.venv/bin/python judge.py llm runs/<file>.jsonl` (ra `runs/<file>.grades.jsonl`). Lệnh gọi giám khảo tối đa `--rpm` lần mỗi phút (mặc định 30), thử lại tối đa 3 lần mỗi câu (chờ 5 s rồi 30 s) và ghi từng điểm vào file ngay khi chấm, nên bị ngắt thì chạy lại cùng lệnh để chấm tiếp (xem mục chạy tiếp bên dưới).
+5. **Chấm tay một mẫu**: `judge.py xuat-mau runs/<file>.jsonl` ra `runs/<file>.manual.csv`, gồm mẫu 20% phân tầng theo `loai` (không lấy câu lỗi) cộng **mọi** câu `can_cham_tay` (giám khảo LLM không chấm được; các câu này không thuộc mẫu ngẫu nhiên và không tính vào độ đồng thuận vì không có nhãn LLM). Người chấm điền **cả ba cột** `dung`, `sai_so_lieu`, `tu_choi` cho mỗi câu: `1`/`x`/`đúng` là có, `0`/`sai` là không. **Ô `sai_so_lieu` hoặc `tu_choi` để trống được hiểu là "không"**; câu để trống `dung` coi như chưa chấm và bị bỏ qua. Dòng `#huong_dan` ngay dưới tiêu đề nhắc lại quy ước này và được bỏ qua khi nhập. Sau đó chạy `judge.py nhap-tay runs/<file>.jsonl` để gộp vào file điểm và in độ đồng thuận (tỉ lệ trùng, Cohen's kappa). Câu có điểm tay thì điểm tay thắng, trừ câu lỗi: câu có `error` luôn giữ nhãn `loi`.
 6. **Tính chỉ số**: `.venv/bin/python score.py text runs/<file>.jsonl` (hoặc `score.py voice ...`), ghi `results/<ngay>_<cauHinh>.json`.
 7. **Commit `results/*.json`** để showcase hiển thị. Không commit `runs/`.
 
@@ -73,7 +73,7 @@ Ngưỡng độ phủ: ≥ 300 câu, ≥ 200 mẫu audio, ≥ 20 người nói, 
 | `validate.py` | `--strict`, `--questions`, `--manifest` |
 | `run_text.py` | `--base-url` và `--cau-hinh` (bắt buộc), `--subset hoi-quy`, `--ids a,b`, `--limit N`, `--rpm` (mặc định 15), `--out` |
 | `run_voice.py` | `--ws-url` và `--cau-hinh` (bắt buộc), `--base-url`, `--audio-dir`, `--manifest`, `--ids`, `--limit`, `--per-minute` (mặc định 8), `--out` |
-| `judge.py llm` | `run`, `--model` |
+| `judge.py llm` | `run`, `--model`, `--rpm` (mặc định 30), `--lam-lai` |
 | `judge.py xuat-mau` | `run`, `--ty-le` (mặc định 0,2), `--seed` (mặc định 42), `--ghi-de` |
 | `judge.py nhap-tay` | `run` |
 | `score.py text\|voice` | một hay nhiều file `runs/*.jsonl`, `--ngay`, `--mo-ta`, `--ghi-de`, `--questions`, `--out-dir` |
@@ -85,10 +85,14 @@ Ngưỡng độ phủ: ≥ 300 câu, ≥ 200 mẫu audio, ≥ 20 người nói, 
 
 Để chạy tiếp một lần chạy dở hoặc chạy lại các câu lỗi, chạy lại cùng lệnh với `--out` trỏ vào file thô cũ: runner bỏ qua các id đã xong và chạy lại các id có lỗi (bản ghi mới thay bản ghi cũ cùng `id`); file cũ khác `--cau-hinh` bị từ chối. Sau khi chạy tiếp, file điểm cũ không còn khớp: `score.py` **từ chối (exit 2)** khi file `.grades.jsonl` thiếu hoặc cũ (bản ghi không có điểm, hoặc nhãn `loi` lệch với trường `error`). Cách xử lý:
 
-1. chạy lại `judge.py llm runs/<file>.jsonl`; lệnh này ghi đè `.grades.jsonl` (tất cả điểm tay trong đó bị thay bằng điểm LLM);
-2. nếu đã chấm tay, chạy lại `judge.py nhap-tay runs/<file>.jsonl`; file `.manual.csv` vẫn được giữ nên điểm tay được áp dụng lại. Đừng chạy `xuat-mau --ghi-de` trừ khi muốn bỏ điểm tay.
+1. chạy lại `judge.py llm runs/<file>.jsonl`. Lệnh này chỉ chấm các câu cần chấm: câu chưa có điểm, câu `can_cham_tay`, và câu có nhãn `loi` lệch với trường `error` của bản ghi hiện tại. Điểm còn khớp, **kể cả điểm tay đã gộp**, được giữ nguyên. Cuối lệnh, file `.grades.jsonl` được viết lại gọn (mỗi id một dòng). Thêm `--lam-lai` để bỏ toàn bộ điểm cũ (kể cả điểm tay) và chấm lại từ đầu;
+2. nếu đã chấm tay và vừa dùng `--lam-lai`, chạy lại `judge.py nhap-tay runs/<file>.jsonl`; file `.manual.csv` vẫn được giữ nên điểm tay được áp dụng lại. Đừng chạy `xuat-mau --ghi-de` trừ khi muốn bỏ điểm tay.
 
-Câu bị đánh dấu `can_cham_tay` (giám khảo LLM không đủ chắc) **không tính** vào `tyLeDung` và được đếm ở `chiTiet.canChamTay`. Người chấm nên xem các câu này; có thể thêm id của chúng vào file CSV chấm tay rồi chạy `nhap-tay`.
+Câu bị đánh dấu `can_cham_tay` (giám khảo LLM lỗi hoặc trả sai định dạng sau 3 lần thử) **không tính** vào `tyLeDung` và được đếm ở `chiTiet.canChamTay`; `score.py` in cảnh báo khi còn câu như vậy. Cách xử lý: chạy lại `judge.py llm` (các câu này được chấm lại), hoặc chấm tay: `xuat-mau` luôn đưa chúng vào file CSV, rồi `nhap-tay`.
+
+Với `score.py voice` gộp nhiều file: nếu chỉ một số file có `.grades.jsonl`, các chỉ số chấm (`tyLeDung`, ...) bị bỏ qua và có cảnh báo; chấm đủ mọi file để có các chỉ số này.
+
+Runner cũng từ chối chạy tiếp vào file cũ khi `--base-url`/`--ws-url` khác, hoặc khi cấu hình máy chủ vừa đọc khác cấu hình đã ghi trong file (khi cả hai đều có). Khi đó hãy ghi ra file mới.
 
 ### Ngân sách Live
 
@@ -110,6 +114,8 @@ Lưu ý: mảng cấu hình .NET qua biến môi trường phải **đánh chỉ
 
 Mỗi cấu hình ra một file `results/<ngay>_<cauHinh>.json`; showcase so sánh chúng cạnh nhau.
 
+**Độ trễ khi so cấu hình**: `latencyP50Ms`/`latencyP95Ms` của kết quả chat (`run_text.py`) là thời gian tới đoạn chữ đầu tiên (time-to-first-delta), chỉ dùng để so các cấu hình chat với nhau. Mục tiêu độ trễ của spec (p50 < 2000 ms, p95 < 3500 ms, từ lúc người dùng nói xong tới khi có âm thanh trả lời đầu tiên) chỉ được đo bởi kết quả voice (`run_voice.py`, cấu hình `live-*`).
+
 ## Chỉ số
 
 Tất cả tỉ lệ là số 0–1, không phải phần trăm. Mục tiêu theo spec 1.2:
@@ -117,14 +123,14 @@ Tất cả tỉ lệ là số 0–1, không phải phần trăm. Mục tiêu the
 | Khóa `chiSo` | Định nghĩa | Mục tiêu |
 |---|---|---|
 | `tyLeDung` | số câu đúng / số câu đã có điểm. Câu lỗi (`error`) tính sai; câu chưa có điểm hoặc `can_cham_tay` bị loại khỏi mẫu số | ≥ 0,85 |
-| `tyLeGoiToolDung` | trên câu có `tool_mong_doi`: tỉ lệ bản ghi không lỗi và đã gọi đủ các tool mong đợi (gọi thừa không bị trừ) | ≥ 0,95 |
+| `tyLeGoiToolDung` | trên câu hỏi số liệu (`loai = so_lieu`) có `tool_mong_doi`: tỉ lệ bản ghi không lỗi và đã gọi đủ các tool mong đợi (gọi thừa không bị trừ). Cùng tỉ lệ đó trên **mọi** câu có `tool_mong_doi` nằm ở `chiTiet.tyLeGoiToolDungTatCa` | ≥ 0,95 |
 | `soCauSaiSoLieu` | số câu có số liệu sai (đếm tuyệt đối, không phải tỉ lệ) | = 0 |
 | `tyLeTuChoiDung` | trên câu loại `khong_co_du_lieu` và `ngoai_pham_vi`: tỉ lệ từ chối đúng | ≥ 0,90 |
 | `wer` | WER cấp corpus bằng `jiwer` trên văn bản đã chuẩn hóa | < 0,15 |
-| `latencyP50Ms`, `latencyP95Ms` | độ trễ phản hồi đầu tiên (chat: `latency_first_ms`; voice: `latency_ms`), chỉ tính bản ghi không lỗi | p50 < 2000, p95 < 3500 |
+| `latencyP50Ms`, `latencyP95Ms` | độ trễ phản hồi đầu tiên, chỉ tính bản ghi không lỗi. Voice (`latency_ms`): từ lúc nói xong tới âm thanh trả lời đầu tiên, **đây là số đo mục tiêu của spec**. Chat (`latency_first_ms`): thời gian tới đoạn chữ đầu tiên (time-to-first-delta), chỉ để so các cấu hình chat, không phải mục tiêu của spec | p50 < 2000, p95 < 3500 (voice) |
 | `sus` | điểm SUS trung bình, thang 0–100 | ≥ 70 |
 
-Phần `chiTiet` (showcase bỏ qua trường lạ) có thêm: `soCau`/`soMau`, `soLoi`, `canChamTay`, `theoLoai` (`soCau`, `tyLeDung` theo `loai`), `dongThuan` (`soMau`, `tyLeTrung`, `kappa` giữa giám khảo LLM và người chấm tay), `cauHinhMayChu`.
+Phần `chiTiet` (showcase bỏ qua trường lạ) có thêm: `soCau`/`soMau`, `soLoi`, `canChamTay`, `tyLeGoiToolDungTatCa`, `theoLoai` (`soCau`, `tyLeDung` theo `loai`), `dongThuan` (`soMau`, `tyLeTrung`, `kappa` giữa giám khảo LLM và người chấm tay), `cauHinhMayChu`.
 
 **WER theo miền và độ ồn** nằm ở `chiTiet` của kết quả voice: `werTheoMien` (`bac`, `trung`, `nam`) và `werTheoTapAm` (`yen_tinh`, `on`), cùng `cer`. Dùng chúng để báo cáo sai khác giữa giọng các miền và giữa phòng yên với có tạp âm.
 
@@ -137,7 +143,7 @@ Phần `chiTiet` (showcase bỏ qua trường lạ) có thêm: `soCau`/`soMau`, 
 ~50 câu đánh dấu `hoi_quy: true`. Chạy mỗi lần sửa prompt và trước mỗi release lớn:
 
 ```bash
-.venv/bin/python run_text.py --base-url http://localhost:5000 --cau-hinh hybrid-tool --subset hoi-quy
+.venv/bin/python run_text.py --base-url http://localhost:5110 --cau-hinh hybrid-tool --subset hoi-quy
 .venv/bin/python judge.py llm runs/<file>.jsonl
 .venv/bin/python score.py text runs/<file>.jsonl --ngay 2027-03-01 --mo-ta "hồi quy trước release" --ghi-de
 ```
@@ -166,7 +172,7 @@ Mục tiêu tối thiểu **30 người** (ít hơn vẫn ghi được nhưng `c
 
    Câu lẻ tính `a-1`, câu chẵn tính `5-a`, tổng nhân 2,5 (0–100). `sus` trong kết quả là trung bình các người; `chiTiet.susTrungVi` là trung vị.
 5. **CSAT** (cột `csat`, không bắt buộc): "Nhìn chung, bạn hài lòng đến mức nào với câu trả lời của trợ lý?" (1 = rất không hài lòng ... 5 = rất hài lòng). `chiTiet.csatTrungBinh` là trung bình; `chiTiet.tyLeCsatHaiLong` là tỉ lệ người chấm từ 4 trở lên.
-6. **Nhập và tính**: chép `user_study/sus_mau.csv` thành `user_study/ket_qua.csv`, xóa dòng ví dụ `ND01`, nhập mỗi người một dòng (cột `ma,q1..q10,csat,ghi_chu`), rồi:
+6. **Nhập và tính**: chép `user_study/sus_mau.csv` thành `user_study/ket_qua.csv` (mọi file khác trong `user_study/` bị `.gitignore` chặn, vì phiếu có ghi chú tự do; không commit phiếu thật), xóa dòng ví dụ `ND01` (`user_study.py` từ chối file còn dòng ví dụ), nhập mỗi người một dòng (cột `ma,q1..q10,csat,ghi_chu`), rồi:
 
    ```bash
    .venv/bin/python user_study.py user_study/ket_qua.csv --mo-ta "30 sinh viên và phụ huynh"
@@ -190,5 +196,5 @@ Phỏng vấn ngắn (15–20 phút) sau khi cán bộ xem các câu trả lời
 
 - **Thiên lệch của giám khảo LLM**: giám khảo có thể ưu ái câu trả lời dài hoặc cùng "văn phong" với model được chấm, và có thể bỏ sót số liệu sai tinh vi. Vì vậy mẫu 20% phân tầng được chấm tay và báo độ đồng thuận (tỉ lệ trùng, Cohen's kappa); kappa thấp nghĩa là điểm LLM không đáng tin, cần xem lại tiêu chí hoặc chấm tay thêm. Nên đặt `EVAL_JUDGE_MODEL` khác model được chấm.
 - **Mẫu**: dữ liệu mẫu trong repo không phải số liệu tuyển sinh thật; kết quả chỉ có giá trị khi đã thay bằng câu hỏi và nguồn thật.
-- **Độ trễ** đo từ phía client trên máy chạy runner nên gồm cả mạng; ghi rõ điều kiện khi báo cáo.
+- **Độ trễ** đo từ phía client trên máy chạy runner nên gồm cả mạng; ghi rõ điều kiện khi báo cáo. Độ trễ của kênh chat là thời gian tới đoạn chữ đầu tiên; chỉ kết quả voice đo đúng mục tiêu độ trễ của spec (nói xong tới âm thanh đầu tiên).
 - **Một lần chạy một cấu hình**: không trộn các lần chạy khác `cau_hinh` hoặc khác `cauHinhMayChu`.

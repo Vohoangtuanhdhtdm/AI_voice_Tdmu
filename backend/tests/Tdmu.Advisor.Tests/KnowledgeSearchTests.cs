@@ -104,6 +104,7 @@ public class KnowledgeSearchTests(ApiFactory f)
         await using var app = f.WithWebHostBuilder(b => b.UseSetting("Rag:RetrievalMode", "dense"));
         using var scope = app.Services.CreateScope();
         var dense = await scope.ServiceProvider.GetRequiredService<IKnowledgeSearch>().SearchAsync("ky tuc xa", KbScope.Draft, default);
+        Assert.NotEmpty(dense.Hits);
         Assert.DoesNotContain(dense.Hits, h => h.NoiDung == "Ký túc xá có 2.000 chỗ");
     }
 

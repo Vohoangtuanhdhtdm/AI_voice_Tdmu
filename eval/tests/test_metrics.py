@@ -137,3 +137,20 @@ def test_error_record_with_expected_tools_counts_as_wrong_tool():
     records = [rec("a", ["tra_diem_chuan"], error="sse_error")]
     chi_so, _ = text_metrics(records, [grade("a", False, nguon="loi")], QS)
     assert chi_so["tyLeGoiToolDung"] == 0
+
+
+def test_tool_rate_only_counts_so_lieu_questions():
+    qs = {"a": q("a", "so_lieu", ["tra_diem_chuan"]), "t": q("t", "thong_tin", ["tim_nganh"]),
+          "k": q("k", "chuyen_can_bo", ["chuyen_tiep_can_bo"])}
+    records = [rec("a", ["tra_diem_chuan"]), rec("t", []), rec("k", ["chuyen_tiep_can_bo"])]
+    grades = [grade("a", True), grade("t", True), grade("k", True)]
+    chi_so, chi_tiet = text_metrics(records, grades, qs)
+    assert chi_so["tyLeGoiToolDung"] == 1.0
+    assert chi_tiet["tyLeGoiToolDungTatCa"] == 0.6667
+
+
+def test_tool_rate_omitted_without_so_lieu_questions():
+    qs = {"t": q("t", "thong_tin", ["tim_nganh"])}
+    chi_so, chi_tiet = text_metrics([rec("t", ["tim_nganh"])], [grade("t", True)], qs)
+    assert "tyLeGoiToolDung" not in chi_so
+    assert chi_tiet["tyLeGoiToolDungTatCa"] == 1.0
