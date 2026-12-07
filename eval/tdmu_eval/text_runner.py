@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
-
 import httpx
 
 from . import runlog
@@ -95,16 +93,7 @@ def _ask_with_retry(client, base_url, q, sleep, clock) -> TextRecord:
 def run(questions, out_path, client: httpx.Client, base_url: str, cau_hinh: str, rpm: int,
         server_config: dict | None, sleep=time.sleep, clock=time.perf_counter) -> int:
     """Chạy các câu chưa xong, ghi từng bản ghi ngay. Trả số câu đã chạy trong lần này."""
-    meta, done = runlog.open_run(out_path)
-    if meta is None:
-        meta = runlog.RunMeta(
-            kenh="text", cau_hinh=cau_hinh,
-            bat_dau=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            base_url=base_url, cau_hinh_may_chu=server_config)
-        runlog.append_meta(out_path, meta)
-    elif meta.cau_hinh != cau_hinh:
-        raise ValueError(
-            f"{out_path} đã chạy với cấu hình '{meta.cau_hinh}', không trộn với '{cau_hinh}'")
+    done = runlog.begin_run(out_path, "text", cau_hinh, base_url, server_config)
 
     interval = 60.0 / rpm
     last_start = None

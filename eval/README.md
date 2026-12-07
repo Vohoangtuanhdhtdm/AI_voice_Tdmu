@@ -43,3 +43,11 @@ Xem `audio/README.md`.
 ```
 
 Ngưỡng độ phủ: ≥ 300 câu, ≥ 200 mẫu audio, ≥ 20 người nói, đủ ba miền, có cả `yen_tinh` và `on`, bộ hồi quy 40–60 câu.
+
+## Chạy voice (`run_voice.py`)
+
+```bash
+.venv/bin/python run_voice.py --ws-url ws://localhost:5000/ws/live --cau-hinh live-3-8 [--limit 5] [--ids a001,a002] [--per-minute 8]
+```
+
+Phát từng file WAV (16-bit mono 16 kHz) qua `/ws/live` theo thời gian thực, ghi `transcript_in`/`transcript_out`, tool và độ trễ vào `runs/*_voice.jsonl`. Tiêu ngân sách phút Live: 200 mẫu mất khoảng 60–100 phút trên `DailyMinuteBudget` mặc định 300.
