@@ -16,8 +16,17 @@ public record MessageView(Guid Id, string VaiTro, string Kenh, string NoiDung, J
 
 public record TicketView(Guid Id, Guid? ConversationId, string HoTen, string LienHe, string LyDo, string TrangThai, DateTime TaoLuc);
 
+public record TicketList(IReadOnlyList<TicketView> Items, int Total);
+
 public record ConversationDetail(Guid Id, string KenhDauTien, DateTime BatDau, string? UserAgent, bool DongYGiongNoi,
     IReadOnlyList<MessageView> Messages, IReadOnlyList<TicketView> Tickets);
+
+/// <summary>Phân trang an toàn: offset tính bằng long rồi kẹp vào int để page rất lớn không tràn số.</summary>
+public static class Paging
+{
+    public static int Skip(int page, int pageSize) =>
+        (int)Math.Min((long)(Math.Max(page, 1) - 1) * pageSize, int.MaxValue);
+}
 
 /// <summary>Truy vấn đọc cho admin; hội thoại hỏi thử (LaHoiThu) không bao giờ xuất hiện.</summary>
 public class ConversationQueries(AdvisorDbContext db)
@@ -40,7 +49,7 @@ public class ConversationQueries(AdvisorDbContext db)
 
         var total = await q.CountAsync(ct);
         var rows = await q.OrderByDescending(c => c.BatDau).ThenBy(c => c.Id)
-            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Skip(Paging.Skip(page, pageSize)).Take(pageSize)
             .Select(c => new
             {
                 c.Id, c.KenhDauTien, c.BatDau,
@@ -71,6 +80,29 @@ public class ConversationQueries(AdvisorDbContext db)
             .Select(t => new TicketView(t.Id, t.ConversationId, t.HoTen, t.LienHe, t.LyDo, t.TrangThai, t.TaoLuc))
             .ToListAsync(ct);
         return new ConversationDetail(c.Id, c.KenhDauTien, c.BatDau, c.UserAgent, c.DongYGiongNoi, messages, tickets);
+    }
+
+    public async Task<TicketList> ListTicketsAsync(string? trangThai, int page, int pageSize, CancellationToken ct)
+    {
+        var q = db.Set<Ticket>().AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(trangThai)) q = q.Where(t => t.TrangThai == trangThai);
+        var total = await q.CountAsync(ct);
+        var items = await q
+            .OrderBy(t => t.TrangThai == "moi" ? 0 : t.TrangThai == "dang_xu_ly" ? 1 : 2)
+            .ThenByDescending(t => t.TaoLuc).ThenBy(t => t.Id)
+            .Skip(Paging.Skip(page, pageSize)).Take(pageSize)
+            .Select(t => new TicketView(t.Id, t.ConversationId, t.HoTen, t.LienHe, t.LyDo, t.TrangThai, t.TaoLuc))
+            .ToListAsync(ct);
+        return new TicketList(items, total);
+    }
+
+    public async Task<TicketView?> SetTicketStatusAsync(Guid id, string trangThai, CancellationToken ct)
+    {
+        var t = await db.Set<Ticket>().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (t is null) return null;
+        t.TrangThai = trangThai;
+        await db.SaveChangesAsync(ct);
+        return new TicketView(t.Id, t.ConversationId, t.HoTen, t.LienHe, t.LyDo, t.TrangThai, t.TaoLuc);
     }
 
     /// <summary>Id hội thoại có tin trợ lý với tool_calls chứa ket_qua = khong_tim_thay (jsonb containment).</summary>

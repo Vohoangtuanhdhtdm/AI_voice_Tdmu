@@ -151,6 +151,33 @@ public class AdminConversationEndpointsTests(ApiFactory f)
     }
 
     [Fact]
+    public async Task List_one_sided_date_range_defaults()
+    {
+        await f.ResetDatabaseAsync();
+        var today = Api.Features.Conversations.VietnamDateRange.TodayVn(f.Clock);
+        DateTime Noon(DateOnly d) => DateTime.SpecifyKind(d.ToDateTime(new TimeOnly(12, 0)).AddHours(-7), DateTimeKind.Utc); // 12:00 VN -> UTC
+        // Chỉ có tu: den = hôm nay.
+        var old = Conv(Noon(today.AddDays(-10))); var recent = Conv(Noon(today.AddDays(-2))); var now = Conv(Noon(today));
+        // Chỉ có den: tu = den - 29 ngày.
+        var den = today.AddDays(-100);
+        var first = Conv(Noon(den.AddDays(-29))); var tooOld = Conv(Noon(den.AddDays(-30))); var last = Conv(Noon(den)); var after = Conv(Noon(den.AddDays(1)));
+        await SeedAsync(db => db.AddRange(old, recent, now, first, tooOld, last, after));
+        var a = Ids(await ListAsync($"?tu={today.AddDays(-2):yyyy-MM-dd}"));
+        Assert.Equal(new[] { now.Id, recent.Id }.OrderBy(x => x), a.OrderBy(x => x));
+        var b = Ids(await ListAsync($"?den={den:yyyy-MM-dd}"));
+        Assert.Equal(new[] { last.Id, first.Id }.OrderBy(x => x), b.OrderBy(x => x));
+    }
+
+    [Fact]
+    public async Task List_huge_page_is_clamped()
+    {
+        await f.ResetDatabaseAsync();
+        await SeedAsync(db => { for (var i = 0; i < 3; i++) db.Add(Conv(Base.AddMinutes(i))); });
+        var r = await ListAsync("?page=2147483647");
+        Assert.Equal(0, r.GetProperty("items").GetArrayLength()); Assert.Equal(3, r.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
     public async Task Detail_returns_messages_tools_latency_and_tickets()
     {
         await f.ResetDatabaseAsync();

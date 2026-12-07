@@ -12,6 +12,8 @@ public static class AdminConversationEndpoints
     {
         admin.MapGet("/conversations", ListAsync);
         admin.MapGet("/conversations/{id:guid}", GetAsync);
+        admin.MapGet("/tickets", ListTicketsAsync);
+        admin.MapPatch("/tickets/{id:guid}", SetTicketStatusAsync);
     }
 
     private static async Task<IResult> ListAsync(ConversationQueries queries, TimeProvider clock, CancellationToken ct,
@@ -32,4 +34,24 @@ public static class AdminConversationEndpoints
 
     private static async Task<IResult> GetAsync(Guid id, ConversationQueries queries, CancellationToken ct) =>
         await queries.GetAsync(id, ct) is { } d ? Results.Ok(d) : ProblemResults.NotFound("Không tìm thấy hội thoại");
+
+    private const string InvalidStatus = "Trạng thái không hợp lệ";
+
+    public record TicketStatusRequest(string? TrangThai);
+
+    private static async Task<IResult> ListTicketsAsync(ConversationQueries queries, CancellationToken ct,
+        string? trangThai = null, int page = 1, int pageSize = DefaultPageSize)
+    {
+        if (!string.IsNullOrWhiteSpace(trangThai) && !TicketStatuses.All.Contains(trangThai))
+            return ProblemResults.Problem(StatusCodes.Status400BadRequest, InvalidStatus);
+        var result = await queries.ListTicketsAsync(trangThai, Math.Max(page, 1), Math.Clamp(pageSize, 1, MaxPageSize), ct);
+        return Results.Ok(new { items = result.Items, total = result.Total });
+    }
+
+    private static async Task<IResult> SetTicketStatusAsync(Guid id, TicketStatusRequest? body, ConversationQueries queries, CancellationToken ct)
+    {
+        if (body?.TrangThai is not { } s || !TicketStatuses.All.Contains(s))
+            return ProblemResults.Problem(StatusCodes.Status400BadRequest, InvalidStatus);
+        return await queries.SetTicketStatusAsync(id, s, ct) is { } t ? Results.Ok(t) : ProblemResults.NotFound("Không tìm thấy ticket");
+    }
 }
