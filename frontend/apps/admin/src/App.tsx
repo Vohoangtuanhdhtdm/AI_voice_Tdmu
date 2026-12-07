@@ -14,6 +14,7 @@ import { DocumentsPage } from "./documents/DocumentsPage";
 import { PlaygroundPage } from "./playground/PlaygroundPage";
 import { ConversationsPage } from "./conversations/ConversationsPage";
 import { ConversationDetailPage } from "./conversations/ConversationDetailPage";
+import { DashboardPage } from "./dashboard/DashboardPage";
 import { TicketsPage } from "./tickets/TicketsPage";
 import { ReleasesPage } from "./releases/ReleasesPage";
 import { isKbSlug } from "./layout/navigation";
@@ -37,7 +38,8 @@ export function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<RequireAuth><AdminLayout /></RequireAuth>}>
-        <Route path="/" element={<Navigate to="/kb/nganh" replace />} />
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/kb/:slug" element={<KbRoute />} />
         <Route path="/tai-lieu" element={<DocumentsPage />} />
         <Route path="/import" element={<ImportPage />} />

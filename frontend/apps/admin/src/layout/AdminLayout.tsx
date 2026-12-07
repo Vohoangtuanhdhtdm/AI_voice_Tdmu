@@ -10,6 +10,7 @@ const kbItem = (slug: KbSlug) => ({
 });
 
 const items: MenuProps["items"] = [
+  { key: "/dashboard", label: "Dashboard" },
   ...KB_MENU_GROUPS.map((g) => ({
     type: "group" as const,
     key: g.title,
