@@ -30,6 +30,8 @@ export function ChatView(props: {
   seed?: ChatMessage[];
   /** Báo lịch sử mới cho Widget sau mỗi thay đổi. */
   onMessagesChange?(messages: ChatMessage[]): void;
+  /** Thông báo hệ thống (vd. lý do chuyển từ tab Nói). Chỉ hiển thị, không bao giờ gửi lên server. */
+  notice?: string | null;
 }): JSX.Element {
   const [messages, setMessagesState] = useState<ChatMessage[]>(() => props.seed ?? []);
   // Nguồn sự thật đồng bộ: báo Widget ngay trong lúc cập nhật, không đợi effect
@@ -148,6 +150,11 @@ export function ChatView(props: {
   return (
     <div class="chat tab-body" data-testid="chat-tab">
       <div class="messages" ref={listRef} aria-live="polite">
+        {props.notice && (
+          <p class="notice" role="status">
+            {props.notice}
+          </p>
+        )}
         {messages.length === 0 && (
           <div class="suggestions">
             <p class="suggestions-title">Bạn có thể hỏi:</p>
@@ -233,48 +240,58 @@ function MessageBubble(props: {
   return (
     <div class={m.error ? "msg msg-assistant msg-error" : "msg msg-assistant"}>
       <p class="msg-text">{text}</p>
-      {m.citations && m.citations.length > 0 && (
-        <ul class="sources" aria-label="Nguồn">
-          {m.citations.map((c, i) => (
-            <li class="source" key={i}>
-              {c.url ? (
-                <a href={c.url} target="_blank" rel="noopener">
-                  {c.ten}
-                </a>
-              ) : (
-                <span>{c.ten}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      {m.citations && m.citations.length > 0 && <SourceList items={m.citations} />}
       {m.error && (
         <button type="button" class="btn btn-small" onClick={props.onTicket}>
           {TICKET_BUTTON}
         </button>
       )}
-      {m.messageId && (
-        <div class="rating">
-          <button
-            type="button"
-            class="rate"
-            aria-label="Hữu ích"
-            aria-pressed={m.rating === 1 ? "true" : "false"}
-            onClick={() => props.onRate(1)}
-          >
-            👍
-          </button>
-          <button
-            type="button"
-            class="rate"
-            aria-label="Không hữu ích"
-            aria-pressed={m.rating === -1 ? "true" : "false"}
-            onClick={() => props.onRate(-1)}
-          >
-            👎
-          </button>
-        </div>
-      )}
+      {m.messageId && <RatingButtons rating={m.rating} onRate={props.onRate} />}
+    </div>
+  );
+}
+
+/** Thẻ nguồn dưới câu trả lời (dùng chung cho tab Chat và tab Nói). */
+export function SourceList(props: { items: { ten: string; url: string | null }[] }) {
+  return (
+    <ul class="sources" aria-label="Nguồn">
+      {props.items.map((c, i) => (
+        <li class="source" key={i}>
+          {c.url ? (
+            <a href={c.url} target="_blank" rel="noopener">
+              {c.ten}
+            </a>
+          ) : (
+            <span>{c.ten}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Nút 👍/👎 (dùng chung cho tab Chat và tab Nói). */
+export function RatingButtons(props: { rating?: -1 | 0 | 1; onRate(value: 1 | -1): void }) {
+  return (
+    <div class="rating">
+      <button
+        type="button"
+        class="rate"
+        aria-label="Hữu ích"
+        aria-pressed={props.rating === 1 ? "true" : "false"}
+        onClick={() => props.onRate(1)}
+      >
+        👍
+      </button>
+      <button
+        type="button"
+        class="rate"
+        aria-label="Không hữu ích"
+        aria-pressed={props.rating === -1 ? "true" : "false"}
+        onClick={() => props.onRate(-1)}
+      >
+        👎
+      </button>
     </div>
   );
 }

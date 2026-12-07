@@ -1,7 +1,7 @@
 import { useCallback, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { ChatView, type ChatMessage } from "./chat/ChatView";
-import { VoiceView } from "./voice/VoiceView";
+import { VoiceView, type VoiceDeps } from "./voice/VoiceView";
 import { getConversationId, setConversationId as storeConversationId } from "./storage";
 
 export type WidgetTab = "chat" | "voice";
@@ -10,8 +10,8 @@ const FOOTER_TEXT = "Trợ lý AI có thể sai sót. Thông tin chính thức x
 
 export function Widget(props: {
   apiBase: string;
-  /** Test seam: chuyển nguyên cho tab Nói (Task 12 thu hẹp kiểu). Mặc định dùng phụ thuộc thật. */
-  voiceDeps?: unknown;
+  /** Test seam: chuyển nguyên cho tab Nói. Mặc định dùng phụ thuộc thật. */
+  voiceDeps?: VoiceDeps;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<WidgetTab>("chat");
@@ -19,11 +19,24 @@ export function Widget(props: {
 
   // Lịch sử chat giữ ở đây để sống qua chuyển tab và đóng/mở khung (ChatView bị unmount).
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  // Thông báo khi tab Nói chuyển sang Chat: chỉ hiển thị, không phải tin nhắn.
+  const [chatNotice, setChatNotice] = useState<string | null>(null);
 
   const onConversationId = useCallback((id: string) => {
     setConversationIdState(id);
     storeConversationId(id);
   }, []);
+
+  // Phiên nói đã tự dừng trước khi gọi; đổi tab làm VoiceView unmount.
+  const onFallbackToChat = useCallback((notice: string) => {
+    setChatNotice(notice || null);
+    setTab("chat");
+  }, []);
+
+  const selectTab = (next: WidgetTab) => {
+    if (next === "voice") setChatNotice(null);
+    setTab(next);
+  };
 
   if (!open) {
     return (
@@ -47,8 +60,8 @@ export function Widget(props: {
         </button>
       </header>
       <div class="tabs" role="tablist">
-        <TabButton id="chat" label="Chat" current={tab} onSelect={setTab} />
-        <TabButton id="voice" label="Nói" current={tab} onSelect={setTab} />
+        <TabButton id="chat" label="Chat" current={tab} onSelect={selectTab} />
+        <TabButton id="voice" label="Nói" current={tab} onSelect={selectTab} />
       </div>
       <div class="body" role="tabpanel" id={`tdmu-panel-${tab}`} aria-labelledby={`tdmu-tab-${tab}`}>
         {tab === "chat" ? (
@@ -58,12 +71,15 @@ export function Widget(props: {
             onConversationId={onConversationId}
             seed={chatMessages}
             onMessagesChange={setChatMessages}
+            notice={chatNotice}
           />
         ) : (
           <VoiceView
             apiBase={props.apiBase}
             conversationId={conversationId}
             onConversationId={onConversationId}
+            onFallbackToChat={onFallbackToChat}
+            active={open && tab === "voice"}
             deps={props.voiceDeps}
           />
         )}

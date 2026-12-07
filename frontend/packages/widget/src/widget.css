@@ -356,7 +356,82 @@ button {
 .suggestion:focus-visible,
 .rate:focus-visible,
 .ticket-link:focus-visible,
-.source a:focus-visible {
+.source a:focus-visible,
+.mic:focus-visible {
   outline: 2px solid #f59e0b;
   outline-offset: 2px;
+}
+
+/* Thông báo hệ thống trong tab Chat (vd. chuyển từ tab Nói). */
+.notice {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 14px;
+}
+
+/* Tab Nói */
+.voice {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.voice-consent {
+  padding: 16px;
+}
+
+.voice-consent p {
+  margin: 0 0 12px;
+}
+
+.voice-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.voice-controls {
+  border-top: 1px solid #e5e7eb;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.voice-status {
+  margin: 0;
+  font-size: 14px;
+  color: #6b7280;
+}
+
+.voice-error {
+  margin: 0;
+  font-size: 14px;
+  color: #991b1b;
+  text-align: center;
+}
+
+.voice-error p {
+  margin: 0 0 6px;
+}
+
+.mic {
+  width: 64px;
+  height: 64px;
+  border: none;
+  border-radius: 50%;
+  background: #0b4ea2;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mic-active {
+  background: #b91c1c;
 }
