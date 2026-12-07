@@ -75,6 +75,23 @@ def test_read_wav_rejects_wrong_rate_and_stereo(tmp_path):
             read_wav_pcm16k(p)
 
 
+@pytest.mark.parametrize("content", [b"", b"RIFF"])
+def test_read_wav_rejects_empty_and_truncated_files(tmp_path, content):
+    p = tmp_path / "bad.wav"
+    p.write_bytes(content)
+    with pytest.raises(ValueError):
+        read_wav_pcm16k(p)
+
+
+def test_run_records_corrupt_wav_as_error_and_continues(tmp_path):
+    (tmp_path / "bad.wav").write_bytes(b"")
+    out = tmp_path / "r.jsonl"
+    samples = [AudioSample("a001", "bad.wav", "x", "NV01", "nam", "on", None)]
+    assert asyncio.run(run(samples, tmp_path, out, "ws://127.0.0.1:1/ws/live", "c",
+                           per_minute=60, server_config=None, realtime=False)) == 1
+    assert runlog.read_run(out)[1][0]["error"]
+
+
 def test_http_base_from_ws():
     assert http_base_from_ws("ws://localhost:5000/ws/live") == "http://localhost:5000"
     assert http_base_from_ws("wss://x.vn/ws/live") == "https://x.vn"

@@ -31,7 +31,7 @@ def read_wav_pcm16k(path) -> bytes:
                 raise ValueError(
                     f"{path}: cần 16-bit mono 16 kHz, file có {width * 8}-bit, {ch} kênh, {rate} Hz")
             return w.readframes(w.getnframes())
-    except wave.Error as e:
+    except (wave.Error, EOFError) as e:
         raise ValueError(f"{path}: không đọc được WAV ({e})") from e
 
 
