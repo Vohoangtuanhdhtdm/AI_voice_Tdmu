@@ -12,6 +12,8 @@ import { entityConfigs } from "./kb/entityConfigs";
 import { ImportPage } from "./import/ImportPage";
 import { DocumentsPage } from "./documents/DocumentsPage";
 import { PlaygroundPage } from "./playground/PlaygroundPage";
+import { ConversationsPage } from "./conversations/ConversationsPage";
+import { ConversationDetailPage } from "./conversations/ConversationDetailPage";
 import { ReleasesPage } from "./releases/ReleasesPage";
 import { isKbSlug } from "./layout/navigation";
 import { createQueryClient } from "./queryClient";
@@ -39,6 +41,8 @@ export function AppRoutes() {
         <Route path="/tai-lieu" element={<DocumentsPage />} />
         <Route path="/import" element={<ImportPage />} />
         <Route path="/hoi-thu" element={<PlaygroundPage />} />
+        <Route path="/hoi-thoai" element={<ConversationsPage />} />
+        <Route path="/hoi-thoai/:id" element={<ConversationDetailPage />} />
         <Route path="/releases" element={<ReleasesPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>

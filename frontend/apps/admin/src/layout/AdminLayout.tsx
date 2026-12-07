@@ -20,6 +20,7 @@ const items: MenuProps["items"] = [
   { key: "/tai-lieu", label: "Tài liệu" },
   { key: "/import", label: "Nhập dữ liệu" },
   { key: "/hoi-thu", label: "Hỏi thử" },
+  { key: "/hoi-thoai", label: "Hội thoại" },
   { key: "/releases", label: "Xuất bản" },
 ];
 
@@ -48,7 +49,7 @@ export function AdminLayout() {
       </Layout.Header>
       <Layout>
         <Layout.Sider width={240} theme="light">
-          <Menu mode="inline" items={items} selectedKeys={[pathname]} onClick={({ key }) => navigate(key)} />
+          <Menu mode="inline" items={items} selectedKeys={[pathname.startsWith("/hoi-thoai") ? "/hoi-thoai" : pathname]} onClick={({ key }) => navigate(key)} />
         </Layout.Sider>
         <Layout.Content style={{ padding: 24 }}>
           <Outlet />
