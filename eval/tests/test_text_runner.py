@@ -141,3 +141,27 @@ def test_run_records_network_error_and_continues(tmp_path):
     _, recs = runlog.read_run(p)
     assert recs[0]["error"] and recs[0]["id"] == "q1"
     assert recs[1]["error"] is None
+
+
+def test_ask_flags_stream_without_done_as_error():
+    body = sse(("delta", {"text": "dở dang"}))
+    rec = ask(client_for(lambda r: httpx.Response(200, content=body)), "http://t", make_q())
+    assert rec["tra_loi"] == "dở dang"
+    assert rec["error"] == "stream ended without done"
+
+
+def test_run_records_malformed_json_and_continues(tmp_path):
+    def handler(request):
+        if json.loads(request.content)["message"] == "bad":
+            return httpx.Response(200, content=b"event: delta\ndata: {not json\n\n")
+        return ok_handler(request)
+
+    p = tmp_path / "r.jsonl"
+    n = run([make_q("q1", "bad"), make_q("q2")], p, client_for(handler), "http://t", "c",
+            rpm=600, server_config=None, sleep=lambda s: None)
+    assert n == 2
+    _, recs = runlog.read_run(p)
+    assert recs[0]["error"] and "JSONDecodeError" in recs[0]["error"]
+    assert recs[1]["error"] is None
+    _, done = runlog.open_run(p)
+    assert done == {"q2"}

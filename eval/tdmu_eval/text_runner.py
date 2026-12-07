@@ -31,6 +31,7 @@ def ask(client: httpx.Client, base_url: str, q: Question, clock=time.perf_counte
     nguon: list[dict] = []
     conversation_id = None
     error = None
+    seen_done = False
     first = None
     t0 = clock()
     with client.stream("POST", f"{base_url.rstrip('/')}/api/chat", json=body) as resp:
@@ -51,7 +52,10 @@ def ask(client: httpx.Client, base_url: str, q: Question, clock=time.perf_counte
                 error = data.get("title") or "error"
             elif name == "done":
                 conversation_id = data.get("conversationId")
+                seen_done = True
                 break
+    if not seen_done and error is None:
+        error = "stream ended without done"
     t1 = clock()
     return {
         "id": q.id,
@@ -83,7 +87,8 @@ def _ask_with_retry(client, base_url, q, sleep, clock) -> TextRecord:
                 sleep(RETRY_429_SLEEP_S)
                 continue
             return _error_record(q, f"HTTP {e.status}")
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, ValueError) as e:
+            # ValueError gồm JSONDecodeError khi dòng data không phải JSON.
             return _error_record(q, f"{type(e).__name__}: {e}")
 
 
