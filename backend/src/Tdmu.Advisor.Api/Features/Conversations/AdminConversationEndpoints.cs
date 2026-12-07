@@ -14,6 +14,7 @@ public static class AdminConversationEndpoints
         admin.MapGet("/conversations/{id:guid}", GetAsync);
         admin.MapGet("/tickets", ListTicketsAsync);
         admin.MapPatch("/tickets/{id:guid}", SetTicketStatusAsync);
+        admin.MapGet("/thong-ke", StatsAsync);
     }
 
     private static async Task<IResult> ListAsync(ConversationQueries queries, TimeProvider clock, CancellationToken ct,
@@ -34,6 +35,14 @@ public static class AdminConversationEndpoints
 
     private static async Task<IResult> GetAsync(Guid id, ConversationQueries queries, CancellationToken ct) =>
         await queries.GetAsync(id, ct) is { } d ? Results.Ok(d) : ProblemResults.NotFound("Không tìm thấy hội thoại");
+
+    private static async Task<IResult> StatsAsync(StatsService stats, TimeProvider clock, CancellationToken ct,
+        string? tu = null, string? den = null)
+    {
+        if (!VietnamDateRange.TryParse(tu, den, VietnamDateRange.TodayVn(clock), DefaultDays, out var r))
+            return ProblemResults.Problem(StatusCodes.Status400BadRequest, "Khoảng ngày không hợp lệ");
+        return Results.Ok(await stats.GetAsync(r.StartUtc, r.EndUtc, r.Tu, r.Den, ct));
+    }
 
     private const string InvalidStatus = "Trạng thái không hợp lệ";
 
