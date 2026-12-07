@@ -1,3 +1,4 @@
+using Tdmu.Advisor.Api.Features.Conversations;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Documents;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Import;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Releases;
@@ -35,6 +36,7 @@ public static class AuthEndpoints
 
         var admin = app.MapGroup("/api/admin").RequireAuthorization();
         admin.MapKbEndpoints();
+        admin.MapAdminConversationEndpoints();
         admin.MapReleaseEndpoints();
         admin.MapImportEndpoints();
         admin.MapTaiLieuEndpoints();

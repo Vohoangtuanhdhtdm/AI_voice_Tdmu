@@ -26,6 +26,7 @@ builder.Services.AddScoped<Tdmu.Advisor.Api.Features.KnowledgeBase.Releases.Rele
 builder.Services.AddScoped<IKnowledgeQuery, KnowledgeQuery>();
 builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Agent.Search.IKnowledgeSearch, Tdmu.Advisor.Api.Features.Agent.Search.KnowledgeSearch>();
 builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Conversations.ConversationStore>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Conversations.ConversationQueries>();
 builder.Services.AddScoped<IAgentTool, TimNganhTool>();
 builder.Services.AddScoped<IAgentTool, TraDiemChuanTool>();
 builder.Services.AddScoped<IAgentTool, TraChiTieuTool>();
