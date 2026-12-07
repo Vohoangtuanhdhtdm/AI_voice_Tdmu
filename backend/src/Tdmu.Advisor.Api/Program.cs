@@ -83,6 +83,9 @@ builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Ingestion.TextExtractor>();
 builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Ingestion.IngestionService>();
 if (builder.Configuration.GetValue<bool?>("Ingestion:Enabled") ?? true)
     builder.Services.AddHostedService<Tdmu.Advisor.Api.Features.Ingestion.IngestionWorker>();
+builder.Services.AddScoped<Tdmu.Advisor.Api.Features.Conversations.ConversationRetention>();
+if (builder.Configuration.GetValue<bool?>("Conversations:RetentionEnabled") ?? true)
+    builder.Services.AddHostedService<Tdmu.Advisor.Api.Features.Conversations.RetentionWorker>();
 // Hạn chờ do GeminiRestClient tự đặt theo từng request (Gemini:RequestTimeoutSeconds, Gemini:PdfTimeoutSeconds).
 builder.Services.AddHttpClient<IGeminiClient, GeminiRestClient>(c => c.Timeout = Timeout.InfiniteTimeSpan);
 builder.Services.Configure<Tdmu.Advisor.Api.Infrastructure.Gemini.Live.LiveOptions>(

@@ -65,6 +65,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Cors:AllowedOrigins:0", AllowedOrigin);
         builder.UseSetting("Storage:Root", StorageRoot);
         builder.UseSetting("Ingestion:Enabled", "false");
+        builder.UseSetting("Conversations:RetentionEnabled", "false");
         if (UseRealGemini) return;
         builder.ConfigureTestServices(services =>
         {
