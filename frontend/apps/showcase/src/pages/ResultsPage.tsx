@@ -36,7 +36,7 @@ function LatencyChart({ results }: { results: EvalResult[] }) {
       {results.map((r, i) => {
         const cx = L + groupW * (i + 0.5);
         return (
-          <g key={`${r.ngay}-${r.cauHinh}`}>
+          <g key={i}>
             {series.map((s, j) => {
               const v = r.chiSo[s.key];
               if (v === undefined) return null;
@@ -95,8 +95,8 @@ export default function ResultsPage() {
                 <tr>
                   <th>Chỉ số</th>
                   <th>Mục tiêu</th>
-                  {state.data.map((r) => (
-                    <th key={`${r.ngay}-${r.cauHinh}`} title={r.moTa}>
+                  {state.data.map((r, i) => (
+                    <th key={i} title={r.moTa}>
                       {r.cauHinh}
                     </th>
                   ))}
@@ -107,10 +107,10 @@ export default function ResultsPage() {
                   <tr key={m.key}>
                     <th scope="row">{m.label}</th>
                     <td>{m.target}</td>
-                    {state.data.map((r) => {
+                    {state.data.map((r, i) => {
                       const v = r.chiSo[m.key];
                       return (
-                        <td key={`${r.ngay}-${r.cauHinh}`}>
+                        <td key={i}>
                           {v === undefined ? (
                             "—"
                           ) : (

@@ -24,7 +24,15 @@ describe("ResultsPage", () => {
     expect(within(table).getByText("90%")).toBeInTheDocument();
     expect(within(table).getAllByText("Đạt")).toHaveLength(2); // tyLeDung 0.9 + p50 1500
     expect(within(table).getByText("70%")).toBeInTheDocument();
-    expect(within(table).getAllByText("—").length).toBeGreaterThan(0);
+    // dense-only (cột cuối) chỉ có tyLeDung: mọi chỉ số còn lại là "—" đúng nguyên văn, không có "Đạt".
+    const rows = within(table).getAllByRole("row").slice(1);
+    const denseCells = rows.map((r) => within(r).getAllByRole("cell").at(-1)!);
+    const missing = denseCells.filter((c) => c.textContent === "—");
+    expect(missing).toHaveLength(7);
+    for (const c of denseCells) {
+      if (c.textContent !== "—") expect(c).toHaveTextContent("70%");
+      expect(c).not.toHaveTextContent("Đạt");
+    }
     const chart = screen.getByRole("img", { name: /Độ trễ/ });
     expect(within(chart as unknown as HTMLElement).getByText(/2000 ms/)).toBeInTheDocument();
     expect(within(chart as unknown as HTMLElement).getByText(/3500 ms/)).toBeInTheDocument();

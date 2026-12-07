@@ -14,6 +14,23 @@ describe("parseResult", () => {
     expect(parseResult({ ngay: "2026-12-01", chiSo: {} })).toBeNull();
     expect(parseResult({ ngay: "2026-12-01", cauHinh: "a" })).toBeNull();
   });
+  it("returns null when chiSo is not an object", () => {
+    for (const chiSo of ["x", [1], null, 5]) {
+      expect(parseResult({ ngay: "2026-12-01", cauHinh: "a", chiSo })).toBeNull();
+    }
+  });
+  it("returns null for empty ngay or cauHinh", () => {
+    expect(parseResult({ ngay: "", cauHinh: "a", chiSo: {} })).toBeNull();
+    expect(parseResult({ ngay: "2026-12-01", cauHinh: "", chiSo: {} })).toBeNull();
+  });
+  it("drops non-numeric, NaN and Infinity metric values", () => {
+    const r = parseResult({
+      ngay: "2026-12-01",
+      cauHinh: "a",
+      chiSo: { tyLeDung: "0.9", wer: Number.NaN, sus: Infinity, latencyP50Ms: null, latencyP95Ms: 3000, khac: 1 },
+    });
+    expect(r?.chiSo).toEqual({ latencyP95Ms: 3000 });
+  });
   it("returns null for non-objects", () => {
     expect(parseResult(null)).toBeNull();
     expect(parseResult("x")).toBeNull();

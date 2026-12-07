@@ -43,7 +43,7 @@ export default function ArchitectureDiagram() {
       <Box x={290} y={320} w={170} h={56} lines={["Gemini Flash", "Chat + function calling"]} />
       <Box x={500} y={320} w={200} h={56} lines={["Gemini Live", "Giọng nói thời gian thực"]} />
       <Arrow d="M120 76 L120 140 L190 140" label="SSE /api/chat · WS /ws/live" lx={235} ly={112} />
-      <Arrow d="M600 76 L600 112 L530 112 L530 140" label="REST + JWT" lx={595} ly={108} />
+      <Arrow d="M600 76 L600 112 L530 112 L530 140" label="REST + JWT" lx={650} ly={100} />
       <Arrow d="M190 250 L190 292 L135 292 L135 320" />
       <Arrow d="M375 250 L375 320" />
       <Arrow d="M530 250 L530 320" label="WebSocket" lx={575} ly={292} />
