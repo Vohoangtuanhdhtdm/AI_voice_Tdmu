@@ -1,3 +1,4 @@
+using Tdmu.Advisor.Api.Features.Evaluation;
 using Tdmu.Advisor.Api.Features.Conversations;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Documents;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Import;
@@ -40,6 +41,7 @@ public static class AuthEndpoints
         admin.MapReleaseEndpoints();
         admin.MapImportEndpoints();
         admin.MapTaiLieuEndpoints();
+        admin.MapEvalConfigEndpoints();
         admin.MapGet("/ping", () => Results.Ok(new { status = "ok" }));
     }
 }

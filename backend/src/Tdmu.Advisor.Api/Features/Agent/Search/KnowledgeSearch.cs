@@ -52,12 +52,14 @@ public partial class KnowledgeSearch(AdvisorDbContext db, IKnowledgeQuery kb, IG
             """).ToListAsync(ct);
         await tx.CommitAsync(ct);
 
-        var byText = await db.Database.SqlQuery<Guid>($"""
+        // Chế độ dense bỏ hai truy vấn full-text; vẫn qua Rrf.Fuse một danh sách để thang điểm giữ nguyên.
+        var dense = string.Equals(rag.RetrievalMode, "dense", StringComparison.OrdinalIgnoreCase);
+        var byText = dense ? [] : await db.Database.SqlQuery<Guid>($"""
             SELECT id AS "Value" FROM tai_lieu_chunk
             WHERE release_id IS NOT DISTINCT FROM {rid}::uuid AND tsv @@ plainto_tsquery('simple', unaccent({cauHoi}))
             ORDER BY ts_rank(tsv, plainto_tsquery('simple', unaccent({cauHoi}))) DESC LIMIT {Candidates}
             """).ToListAsync(ct);
-        if (byText.Count == 0)
+        if (!dense && byText.Count == 0)
         {
             // plainto_tsquery nối các từ bằng AND nên câu hỏi dài hay không khớp: thử lại với OR. unaccent có thể bung ký tự (vd "½" -> "1/2"),
             // nên SQL lọc lại từng từ đã unaccent về chữ/số rồi mới nối bằng " | " (không bao giờ sinh cú pháp tsquery).
@@ -74,7 +76,7 @@ public partial class KnowledgeSearch(AdvisorDbContext db, IKnowledgeQuery kb, IG
                     """).ToListAsync(ct);
         }
 
-        var fused = Rrf.Fuse([byVector, byText], RrfK);
+        var fused = dense ? Rrf.Fuse([byVector], RrfK) : Rrf.Fuse([byVector, byText], RrfK);
         if (fused.Count == 0) return new("khong_co", null, []);
 
         var ids = fused.Select(x => x.Id).ToArray();

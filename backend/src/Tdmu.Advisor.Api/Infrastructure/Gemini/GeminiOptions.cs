@@ -26,6 +26,8 @@ public class AgentOptions
     /// <summary>Mô hình dự phòng khi <see cref="ChatModel"/> quá tải (429/503/lỗi mạng) hai lần liền trước khi có chữ; rỗng = không dự phòng.</summary>
     public string FallbackChatModel { get; set; } = "gemini-3-flash-preview";
     public int MaxToolRounds { get; set; } = 5;
+    /// <summary>Tên các tool được bật (dùng cho thí nghiệm đánh giá); rỗng = bật mọi tool.</summary>
+    public string[] EnabledTools { get; set; } = [];
 }
 
 public class RagOptions
@@ -33,4 +35,6 @@ public class RagOptions
     public const string Section = "Rag";
     public double FaqThreshold { get; set; } = 0.85;
     public int TopK { get; set; } = 5;
+    /// <summary>"hybrid" (vector + full-text, hợp nhất RRF) hoặc "dense" (chỉ vector); dùng cho thí nghiệm đánh giá.</summary>
+    public string RetrievalMode { get; set; } = "hybrid";
 }
