@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Options;
 using Tdmu.Advisor.Api.Features.KnowledgeBase.Query;
+using Tdmu.Advisor.Api.Infrastructure.Gemini;
 
 namespace Tdmu.Advisor.Api.Features.Agent.Tools;
 
@@ -9,7 +11,7 @@ namespace Tdmu.Advisor.Api.Features.Agent.Tools;
 /// (DbContext riêng), giới hạn 3 giây. Tool hết giờ có thể còn chạy tiếp, nên nó không được dùng chung DbContext
 /// với request; scope của nó chỉ được giải phóng khi chính tool kết thúc.
 /// </summary>
-public class ToolRegistry(IServiceScopeFactory scopes, ILogger<ToolRegistry> logger)
+public class ToolRegistry(IServiceScopeFactory scopes, ILogger<ToolRegistry> logger, IOptions<AgentOptions> options)
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
     /// <summary>Thời gian chờ thêm sau khi hủy để tool kịp dừng trước khi bỏ mặc nó.</summary>
@@ -18,8 +20,12 @@ public class ToolRegistry(IServiceScopeFactory scopes, ILogger<ToolRegistry> log
     private JsonArray? _declarations;
 
     // Đăng ký sau ghi đè đăng ký trước cùng tên.
-    private static IAgentTool? Find(IServiceProvider sp, string name) =>
-        sp.GetServices<IAgentTool>().LastOrDefault(t => t.Name == name);
+    // Tool không nằm trong Agent:EnabledTools (khi danh sách không rỗng) bị coi như không tồn tại.
+    private IAgentTool? Find(IServiceProvider sp, string name) =>
+        IsEnabled(name) ? sp.GetServices<IAgentTool>().LastOrDefault(t => t.Name == name) : null;
+
+    private bool IsEnabled(string name) =>
+        options.Value.EnabledTools is not { Length: > 0 } enabled || enabled.Contains(name);
 
     public JsonArray Declarations()
     {
@@ -27,7 +33,7 @@ public class ToolRegistry(IServiceScopeFactory scopes, ILogger<ToolRegistry> log
         {
             using var scope = scopes.CreateScope();
             _declarations = new JsonArray(scope.ServiceProvider.GetServices<IAgentTool>()
-                .GroupBy(t => t.Name).Select(g => (JsonNode)g.Last().Declaration.DeepClone()).ToArray());
+                .GroupBy(t => t.Name).Where(g => IsEnabled(g.Key)).Select(g => (JsonNode)g.Last().Declaration.DeepClone()).ToArray());
         }
         return (JsonArray)_declarations.DeepClone();
     }
